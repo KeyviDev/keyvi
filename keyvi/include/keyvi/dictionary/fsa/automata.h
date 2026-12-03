@@ -25,6 +25,7 @@
 #ifndef KEYVI_DICTIONARY_FSA_AUTOMATA_H_
 #define KEYVI_DICTIONARY_FSA_AUTOMATA_H_
 
+#include <cstring>
 #include <memory>
 #include <string>
 
@@ -203,13 +204,18 @@ class Automata final {
       symbol += 16;
     }
 #else
-    uint64_t* labels_as_ll = reinterpret_cast<uint64_t*>(labels_ + starting_state);
-    uint64_t* mask_as_ll = reinterpret_cast<uint64_t*>(OUTGOING_TRANSITIONS_MASK);
+    const unsigned char* labels = labels_ + starting_state;
+    const unsigned char* mask = OUTGOING_TRANSITIONS_MASK;
     unsigned char symbol = 0;
 
-    // check 8 bytes at a time
+    // check 8 bytes at a time, memcpy avoids unaligned access and strict aliasing violations,
+    // compilers turn it into a plain load
     for (int offset = 0; offset < 32; ++offset) {
-      uint64_t xor_labels_with_mask = *labels_as_ll ^ *mask_as_ll;
+      uint64_t labels_as_ll;
+      uint64_t mask_as_ll;
+      std::memcpy(&labels_as_ll, labels, sizeof(uint64_t));
+      std::memcpy(&mask_as_ll, mask, sizeof(uint64_t));
+      uint64_t xor_labels_with_mask = labels_as_ll ^ mask_as_ll;
 
       if (((xor_labels_with_mask & 0x00000000000000ffULL) == 0)) {
         traversal_state->Add(ResolvePointer(starting_state, symbol), symbol, payload);
@@ -236,8 +242,8 @@ class Automata final {
         traversal_state->Add(ResolvePointer(starting_state, symbol + 7), symbol + 7, payload);
       }
 
-      ++labels_as_ll;
-      ++mask_as_ll;
+      labels += 8;
+      mask += 8;
       symbol += 8;
     }
 #endif
@@ -292,13 +298,18 @@ class Automata final {
       symbol += 16;
     }
 #else
-    uint64_t* labels_as_ll = reinterpret_cast<uint64_t*>(labels_ + starting_state);
-    uint64_t* mask_as_ll = reinterpret_cast<uint64_t*>(OUTGOING_TRANSITIONS_MASK);
+    const unsigned char* labels = labels_ + starting_state;
+    const unsigned char* mask = OUTGOING_TRANSITIONS_MASK;
     unsigned char symbol = 0;
 
-    // check 8 bytes at a time
+    // check 8 bytes at a time, memcpy avoids unaligned access and strict aliasing violations,
+    // compilers turn it into a plain load
     for (int offset = 0; offset < 32; ++offset) {
-      uint64_t xor_labels_with_mask = *labels_as_ll ^ *mask_as_ll;
+      uint64_t labels_as_ll;
+      uint64_t mask_as_ll;
+      std::memcpy(&labels_as_ll, labels, sizeof(uint64_t));
+      std::memcpy(&mask_as_ll, mask, sizeof(uint64_t));
+      uint64_t xor_labels_with_mask = labels_as_ll ^ mask_as_ll;
 
       if (((xor_labels_with_mask & 0x00000000000000ffULL) == 0)) {
         uint64_t child_state = ResolvePointer(starting_state, symbol);
@@ -349,8 +360,8 @@ class Automata final {
         traversal_state->Add(child_state, weight, symbol + 7, payload);
       }
 
-      ++labels_as_ll;
-      ++mask_as_ll;
+      labels += 8;
+      mask += 8;
       symbol += 8;
     }
 #endif
