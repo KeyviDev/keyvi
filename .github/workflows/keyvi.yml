@@ -37,7 +37,7 @@ jobs:
       fail-fast: false
       matrix:
         type: ['Release', 'Debug']
-        os: ['macos-latest', 'ubuntu-24.04']
+        os: ['macos-latest', 'ubuntu-24.04', 'ubuntu-24.04-arm']
     steps:
       - name: install Linux deps
         if: runner.os == 'Linux'
