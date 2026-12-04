@@ -25,7 +25,6 @@
 #ifndef KEYVI_DICTIONARY_FSA_AUTOMATA_H_
 #define KEYVI_DICTIONARY_FSA_AUTOMATA_H_
 
-#include <cstring>
 #include <memory>
 #include <string>
 
@@ -36,8 +35,8 @@
 #include "keyvi/dictionary/dictionary_merger_fwd.h"
 #include "keyvi/dictionary/dictionary_properties.h"
 #include "keyvi/dictionary/fsa/internal/constants.h"
-#include "keyvi/dictionary/fsa/internal/intrinsics.h"
 #include "keyvi/dictionary/fsa/internal/memory_map_flags.h"
+#include "keyvi/dictionary/fsa/internal/outgoing_transitions.h"
 #include "keyvi/dictionary/fsa/internal/value_store_factory.h"
 #include "keyvi/dictionary/fsa/traversal/traversal_base.h"
 #include "keyvi/dictionary/fsa/traversal/weighted_traversal.h"
@@ -53,27 +52,6 @@ namespace dictionary {
 class SecondaryKeyDictionary;
 
 namespace fsa {
-
-/**
- * Lookup table to find outgoing transitions quickly(in parallel) by xor'ing the
- * real buffer with this table.
- * (also used for the intrinsic(SSE 4.2) based implementation)
- */
-static unsigned char OUTGOING_TRANSITIONS_MASK[256] = {
-    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12,
-    0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25,
-    0x26, 0x27, 0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38,
-    0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x4b,
-    0x4c, 0x4d, 0x4e, 0x4f, 0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e,
-    0x5f, 0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6a, 0x6b, 0x6c, 0x6d, 0x6e, 0x6f, 0x70, 0x71,
-    0x72, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7a, 0x7b, 0x7c, 0x7d, 0x7e, 0x7f, 0x80, 0x81, 0x82, 0x83, 0x84,
-    0x85, 0x86, 0x87, 0x88, 0x89, 0x8a, 0x8b, 0x8c, 0x8d, 0x8e, 0x8f, 0x90, 0x91, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97,
-    0x98, 0x99, 0x9a, 0x9b, 0x9c, 0x9d, 0x9e, 0x9f, 0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa,
-    0xab, 0xac, 0xad, 0xae, 0xaf, 0xb0, 0xb1, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7, 0xb8, 0xb9, 0xba, 0xbb, 0xbc, 0xbd,
-    0xbe, 0xbf, 0xc0, 0xc1, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7, 0xc8, 0xc9, 0xca, 0xcb, 0xcc, 0xcd, 0xce, 0xcf, 0xd0,
-    0xd1, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8, 0xd9, 0xda, 0xdb, 0xdc, 0xdd, 0xde, 0xdf, 0xe0, 0xe1, 0xe2, 0xe3,
-    0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xeb, 0xec, 0xed, 0xee, 0xef, 0xf0, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6,
-    0xf7, 0xf8, 0xf9, 0xfa, 0xfb, 0xfc, 0xfd, 0xfe, 0xff};
 
 /// TODO: refactor (split) class Automata, so there is no need for param "loadVS" and friend classes
 class Automata final {
@@ -156,14 +134,15 @@ class Automata final {
   }
 
   /**
-   * Get the outgoing states of state quickly in 1 step.
+   * Get the outgoing transitions of a state and put them into the traversal state.
    *
    * @param starting_state The state
-   * @param outgoing_states a vector given by reference to put n the outgoing states
-   * @param outgoing_symbols a vector given by reference to put in the outgoing symbols (labels)
+   * @param traversal_state the traversal state to put the outgoing transitions in
+   * @param payload the traversal payload
+   * @param parent_weight unused for unweighted transitions
    *
-   * todo: rewrite to avoid push_back on vectors, see:
-   * http://lemire.me/blog/2012/06/20/do-not-waste-time-with-stl-vectors/
+   * Note: transitions are appended with push_back, Clear() keeps the capacity, so traversals do not reallocate in
+   * steady state. Reserving the exact number of transitions (known from the bitmap) was measured and did not help.
    */
   template <class TransitionT, typename std::enable_if<std::is_base_of<traversal::Transition, TransitionT>::value,
                                                        traversal::Transition>::type* = nullptr>
@@ -173,204 +152,52 @@ class Automata final {
     // reset the state
     traversal_state->Clear();
 
-#if defined(KEYVI_SSE42)
-    // Optimized version using SSE4.2, see http://www.strchr.com/strcmp_and_strlen_using_sse_4.2
+    uint64_t bitmap[4];
+    internal::OutgoingTransitionsBitmap(labels_ + starting_state, bitmap);
 
-    __m128i* labels_as_m128 = reinterpret_cast<__m128i*>(labels_ + starting_state);
-    __m128i* mask_as_m128 = reinterpret_cast<__m128i*>(OUTGOING_TRANSITIONS_MASK);
-    unsigned char symbol = 0;
-
-    // check 16 bytes at a time
-    for (int offset = 0; offset < 16; ++offset) {
-      __m128i mask =
-          _mm_cmpestrm(_mm_loadu_si128(labels_as_m128), 16, _mm_loadu_si128(mask_as_m128), 16,
-                       _SIDD_UBYTE_OPS | _SIDD_CMP_EQUAL_EACH | _SIDD_MASKED_POSITIVE_POLARITY | _SIDD_BIT_MASK);
-
-      uint64_t mask_int = _mm_extract_epi64(mask, 0);
-      TRACE("Bitmask %d", mask_int);
-
-      if (mask_int != 0) {
-        for (auto i = 0; i < 16; ++i) {
-          if ((mask_int & 1) == 1) {
-            TRACE("push symbol+%d", symbol + i);
-            traversal_state->Add(ResolvePointer(starting_state, symbol + i), symbol + i, payload);
-          }
-          mask_int = mask_int >> 1;
-        }
-      }
-
-      ++labels_as_m128;
-      ++mask_as_m128;
-      symbol += 16;
-    }
-#else
-    const unsigned char* labels = labels_ + starting_state;
-    const unsigned char* mask = OUTGOING_TRANSITIONS_MASK;
-    unsigned char symbol = 0;
-
-    // check 8 bytes at a time, memcpy avoids unaligned access and strict aliasing violations,
-    // compilers turn it into a plain load
-    for (int offset = 0; offset < 32; ++offset) {
-      uint64_t labels_as_ll;
-      uint64_t mask_as_ll;
-      std::memcpy(&labels_as_ll, labels, sizeof(uint64_t));
-      std::memcpy(&mask_as_ll, mask, sizeof(uint64_t));
-      uint64_t xor_labels_with_mask = labels_as_ll ^ mask_as_ll;
-
-      if (((xor_labels_with_mask & 0x00000000000000ffULL) == 0)) {
+    for (int word = 0; word < 4; ++word) {
+      for (uint64_t bits = bitmap[word]; bits != 0; bits &= bits - 1) {
+        const unsigned char symbol = static_cast<unsigned char>(64 * word + internal::CountTrailingZeros64(bits));
         traversal_state->Add(ResolvePointer(starting_state, symbol), symbol, payload);
       }
-      if ((xor_labels_with_mask & 0x000000000000ff00ULL) == 0) {
-        traversal_state->Add(ResolvePointer(starting_state, symbol + 1), symbol + 1, payload);
-      }
-      if ((xor_labels_with_mask & 0x0000000000ff0000ULL) == 0) {
-        traversal_state->Add(ResolvePointer(starting_state, symbol + 2), symbol + 2, payload);
-      }
-      if ((xor_labels_with_mask & 0x00000000ff000000ULL) == 0) {
-        traversal_state->Add(ResolvePointer(starting_state, symbol + 3), symbol + 3, payload);
-      }
-      if ((xor_labels_with_mask & 0x000000ff00000000ULL) == 0) {
-        traversal_state->Add(ResolvePointer(starting_state, symbol + 4), symbol + 4, payload);
-      }
-      if ((xor_labels_with_mask & 0x0000ff0000000000ULL) == 0) {
-        traversal_state->Add(ResolvePointer(starting_state, symbol + 5), symbol + 5, payload);
-      }
-      if ((xor_labels_with_mask & 0x00ff000000000000ULL) == 0) {
-        traversal_state->Add(ResolvePointer(starting_state, symbol + 6), symbol + 6, payload);
-      }
-      if ((xor_labels_with_mask & 0xff00000000000000ULL) == 0) {
-        traversal_state->Add(ResolvePointer(starting_state, symbol + 7), symbol + 7, payload);
-      }
-
-      labels += 8;
-      mask += 8;
-      symbol += 8;
     }
-#endif
 
     // post, e.g. sort transitions
     TRACE("postprocess transitions");
     traversal_state->PostProcess(payload);
-
-    return;
   }
 
+  /**
+   * Get the outgoing transitions of a state including their inner weights and put them into the traversal state.
+   *
+   * @param starting_state The state
+   * @param traversal_state the traversal state to put the outgoing transitions in
+   * @param payload the traversal payload
+   * @param parent_weight the weight to use for transitions without an inner weight
+   */
   template <class TransitionT,
             typename std::enable_if<std::is_base_of<traversal::WeightedTransition, TransitionT>::value,
                                     traversal::WeightedTransition>::type* = nullptr>
-  inline void GetOutGoingTransitions(uint64_t starting_state, traversal::TraversalState<TransitionT>* traversal_state,
-                                     traversal::TraversalPayload<TransitionT>* payload,
-                                     [[maybe_unused]] uint32_t parent_weight) const {
+  void GetOutGoingTransitions(uint64_t starting_state, traversal::TraversalState<TransitionT>* traversal_state,
+                              traversal::TraversalPayload<TransitionT>* payload, uint32_t parent_weight) const {
     // reset the state
     traversal_state->Clear();
 
-#if defined(KEYVI_SSE42)
-    // Optimized version using SSE4.2, see http://www.strchr.com/strcmp_and_strlen_using_sse_4.2
+    uint64_t bitmap[4];
+    internal::OutgoingTransitionsBitmap(labels_ + starting_state, bitmap);
 
-    __m128i* labels_as_m128 = reinterpret_cast<__m128i*>(labels_ + starting_state);
-    __m128i* mask_as_m128 = reinterpret_cast<__m128i*>(OUTGOING_TRANSITIONS_MASK);
-    unsigned char symbol = 0;
-
-    // check 16 bytes at a time
-    for (int offset = 0; offset < 16; ++offset) {
-      __m128i mask =
-          _mm_cmpestrm(_mm_loadu_si128(labels_as_m128), 16, _mm_loadu_si128(mask_as_m128), 16,
-                       _SIDD_UBYTE_OPS | _SIDD_CMP_EQUAL_EACH | _SIDD_MASKED_POSITIVE_POLARITY | _SIDD_BIT_MASK);
-
-      uint64_t mask_int = _mm_extract_epi64(mask, 0);
-      TRACE("Bitmask %d", mask_int);
-
-      if (mask_int != 0) {
-        for (auto i = 0; i < 16; ++i) {
-          if ((mask_int & 1) == 1) {
-            TRACE("push symbol+%d", symbol + i);
-            uint64_t child_state = ResolvePointer(starting_state, symbol + i);
-            uint32_t weight = GetInnerWeight(child_state);
-            weight = weight != 0 ? weight : parent_weight;
-            traversal_state->Add(child_state, weight, symbol + i, payload);
-          }
-          mask_int = mask_int >> 1;
-        }
+    for (int word = 0; word < 4; ++word) {
+      for (uint64_t bits = bitmap[word]; bits != 0; bits &= bits - 1) {
+        const unsigned char symbol = static_cast<unsigned char>(64 * word + internal::CountTrailingZeros64(bits));
+        const uint64_t child_state = ResolvePointer(starting_state, symbol);
+        const uint32_t weight = GetInnerWeight(child_state);
+        traversal_state->Add(child_state, weight != 0 ? weight : parent_weight, symbol, payload);
       }
-
-      ++labels_as_m128;
-      ++mask_as_m128;
-      symbol += 16;
     }
-#else
-    const unsigned char* labels = labels_ + starting_state;
-    const unsigned char* mask = OUTGOING_TRANSITIONS_MASK;
-    unsigned char symbol = 0;
-
-    // check 8 bytes at a time, memcpy avoids unaligned access and strict aliasing violations,
-    // compilers turn it into a plain load
-    for (int offset = 0; offset < 32; ++offset) {
-      uint64_t labels_as_ll;
-      uint64_t mask_as_ll;
-      std::memcpy(&labels_as_ll, labels, sizeof(uint64_t));
-      std::memcpy(&mask_as_ll, mask, sizeof(uint64_t));
-      uint64_t xor_labels_with_mask = labels_as_ll ^ mask_as_ll;
-
-      if (((xor_labels_with_mask & 0x00000000000000ffULL) == 0)) {
-        uint64_t child_state = ResolvePointer(starting_state, symbol);
-        uint32_t weight = GetInnerWeight(child_state);
-        weight = weight != 0 ? weight : parent_weight;
-        traversal_state->Add(child_state, weight, symbol, payload);
-      }
-      if ((xor_labels_with_mask & 0x000000000000ff00ULL) == 0) {
-        uint64_t child_state = ResolvePointer(starting_state, symbol + 1);
-        uint32_t weight = GetInnerWeight(child_state);
-        weight = weight != 0 ? weight : parent_weight;
-        traversal_state->Add(child_state, weight, symbol + 1, payload);
-      }
-      if ((xor_labels_with_mask & 0x0000000000ff0000ULL) == 0) {
-        uint64_t child_state = ResolvePointer(starting_state, symbol + 2);
-        uint32_t weight = GetInnerWeight(child_state);
-        weight = weight != 0 ? weight : parent_weight;
-        traversal_state->Add(child_state, weight, symbol + 2, payload);
-      }
-      if ((xor_labels_with_mask & 0x00000000ff000000ULL) == 0) {
-        uint64_t child_state = ResolvePointer(starting_state, symbol + 3);
-        uint32_t weight = GetInnerWeight(child_state);
-        weight = weight != 0 ? weight : parent_weight;
-        traversal_state->Add(child_state, weight, symbol + 3, payload);
-      }
-      if ((xor_labels_with_mask & 0x000000ff00000000ULL) == 0) {
-        uint64_t child_state = ResolvePointer(starting_state, symbol + 4);
-        uint32_t weight = GetInnerWeight(child_state);
-        weight = weight != 0 ? weight : parent_weight;
-        traversal_state->Add(child_state, weight, symbol + 4, payload);
-      }
-      if ((xor_labels_with_mask & 0x0000ff0000000000ULL) == 0) {
-        uint64_t child_state = ResolvePointer(starting_state, symbol + 5);
-        uint32_t weight = GetInnerWeight(child_state);
-        weight = weight != 0 ? weight : parent_weight;
-        traversal_state->Add(child_state, weight, symbol + 5, payload);
-      }
-      if ((xor_labels_with_mask & 0x00ff000000000000ULL) == 0) {
-        uint64_t child_state = ResolvePointer(starting_state, symbol + 6);
-        uint32_t weight = GetInnerWeight(child_state);
-        weight = weight != 0 ? weight : parent_weight;
-        traversal_state->Add(child_state, weight, symbol + 6, payload);
-      }
-      if ((xor_labels_with_mask & 0xff00000000000000ULL) == 0) {
-        uint64_t child_state = ResolvePointer(starting_state, symbol + 7);
-        uint32_t weight = GetInnerWeight(child_state);
-        weight = weight != 0 ? weight : parent_weight;
-        traversal_state->Add(child_state, weight, symbol + 7, payload);
-      }
-
-      labels += 8;
-      mask += 8;
-      symbol += 8;
-    }
-#endif
 
     // post, e.g. sort transitions
     TRACE("postprocess transitions");
     traversal_state->PostProcess(payload);
-
-    return;
   }
 
   bool IsFinalState(uint64_t state_to_check) const {

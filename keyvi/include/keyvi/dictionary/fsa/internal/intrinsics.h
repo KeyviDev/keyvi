@@ -25,12 +25,126 @@
 #ifndef KEYVI_DICTIONARY_FSA_INTERNAL_INTRINSICS_H_
 #define KEYVI_DICTIONARY_FSA_INTERNAL_INTRINSICS_H_
 
+#include <cstdint>
+
 #if !defined(KEYVI_DISABLE_OPTIMIZATIONS) && defined(__SSE4_2__)
 #define KEYVI_SSE42
 #endif
 
-#if defined(KEYVI_SSE42)
-#include <nmmintrin.h>
+// x86-64: SSE2 is part of the baseline, AVX2 gets selected at runtime, AVX-512 is used if compiled for it
+#if !defined(KEYVI_DISABLE_OPTIMIZATIONS) && (defined(__x86_64__) || defined(_M_X64))
+#define KEYVI_X86_64_SIMD
+#include <immintrin.h>
+
+#if defined(__GNUC__) || defined(__clang__)
+#define KEYVI_TARGET_AVX2 __attribute__((target("avx2")))
+#define KEYVI_TARGET_AVX512BW __attribute__((target("avx512f,avx512bw")))
+#else
+// MSVC allows AVX2 and AVX-512 intrinsics without a target attribute
+#define KEYVI_TARGET_AVX2
+#define KEYVI_TARGET_AVX512BW
 #endif
+#endif
+
+// AArch64: NEON is part of the baseline, no runtime selection needed. The NEON code assumes little endian.
+#if !defined(KEYVI_DISABLE_OPTIMIZATIONS) && (defined(__aarch64__) || defined(_M_ARM64)) && !defined(__AARCH64EB__)
+#define KEYVI_AARCH64_NEON
+#include <arm_neon.h>
+#endif
+
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
+
+namespace keyvi {
+namespace dictionary {
+namespace fsa {
+namespace internal {
+
+/**
+ * Count trailing zero bits, the input must not be 0.
+ */
+inline uint32_t CountTrailingZeros(uint32_t value) {
+#if defined(_MSC_VER) && !defined(__clang__)
+  unsigned long index;  // NOLINT(runtime/int)
+  _BitScanForward(&index, value);
+  return static_cast<uint32_t>(index);
+#else
+  return static_cast<uint32_t>(__builtin_ctz(value));
+#endif
+}
+
+/**
+ * Count trailing zero bits, the input must not be 0.
+ */
+inline uint32_t CountTrailingZeros64(uint64_t value) {
+#if defined(_MSC_VER) && !defined(__clang__)
+  unsigned long index;  // NOLINT(runtime/int)
+  _BitScanForward64(&index, value);
+  return static_cast<uint32_t>(index);
+#else
+  return static_cast<uint32_t>(__builtin_ctzll(value));
+#endif
+}
+
+#if defined(KEYVI_X86_64_SIMD)
+enum class SimdLevel { SSE2, AVX2, AVX512BW };
+
+#if defined(_MSC_VER)
+// also used for clang-cl, __builtin_cpu_supports would require the compiler runtime library
+inline SimdLevel DetectSimdLevel() {
+  int info[4];
+  __cpuid(info, 0);
+  if (info[0] < 7) {
+    return SimdLevel::SSE2;
+  }
+  __cpuid(info, 1);
+  // OSXSAVE and AVX
+  if (!(info[2] & (1 << 27)) || !(info[2] & (1 << 28))) {
+    return SimdLevel::SSE2;
+  }
+  const uint64_t xcr0 = _xgetbv(0);
+  // the OS must save and restore the XMM and YMM registers
+  if ((xcr0 & 0x6) != 0x6) {
+    return SimdLevel::SSE2;
+  }
+  __cpuidex(info, 7, 0);
+  const bool avx2 = (info[1] & (1 << 5)) != 0;
+  const bool avx512bw = (info[1] & (1 << 16)) && (info[1] & (1 << 30));
+  // the OS must save and restore the opmask and ZMM registers, too
+  if (avx2 && avx512bw && (xcr0 & 0xe6) == 0xe6) {
+    return SimdLevel::AVX512BW;
+  }
+  return avx2 ? SimdLevel::AVX2 : SimdLevel::SSE2;
+}
+#else
+inline SimdLevel DetectSimdLevel() {
+  // checks OS support for the YMM and ZMM registers, too
+  __builtin_cpu_init();
+  if (__builtin_cpu_supports("avx512bw") && __builtin_cpu_supports("avx2")) {
+    return SimdLevel::AVX512BW;
+  }
+  return __builtin_cpu_supports("avx2") ? SimdLevel::AVX2 : SimdLevel::SSE2;
+}
+#endif
+
+/**
+ * The SIMD instruction set to use, detected once per process.
+ */
+inline SimdLevel GetSimdLevel() {
+#if defined(__AVX512BW__)
+  // compiled for AVX-512 anyway, no need to check
+  return SimdLevel::AVX512BW;
+#else
+  static const SimdLevel level = DetectSimdLevel();
+  return level;
+#endif
+}
+#endif
+
+} /* namespace internal */
+} /* namespace fsa */
+} /* namespace dictionary */
+} /* namespace keyvi */
 
 #endif  // KEYVI_DICTIONARY_FSA_INTERNAL_INTRINSICS_H_
