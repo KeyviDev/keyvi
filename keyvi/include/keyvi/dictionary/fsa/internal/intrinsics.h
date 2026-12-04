@@ -118,10 +118,11 @@ inline SimdLevel DetectSimdLevel() {
 inline SimdLevel DetectSimdLevel() {
   // checks OS support for the YMM and ZMM registers, too
   __builtin_cpu_init();
-  if (__builtin_cpu_supports("avx512bw") && __builtin_cpu_supports("avx2")) {
+  // the branches taken depend on the CPU of the coverage run
+  if (__builtin_cpu_supports("avx512bw") && __builtin_cpu_supports("avx2")) {  // GCOVR_EXCL_BR_LINE
     return SimdLevel::AVX512BW;
   }
-  return __builtin_cpu_supports("avx2") ? SimdLevel::AVX2 : SimdLevel::SSE2;
+  return __builtin_cpu_supports("avx2") ? SimdLevel::AVX2 : SimdLevel::SSE2;  // GCOVR_EXCL_LINE
 }
 #endif
 
@@ -133,7 +134,8 @@ inline SimdLevel GetSimdLevel() {
   // compiled for AVX-512 anyway, no need to check
   return SimdLevel::AVX512BW;
 #else
-  static const SimdLevel level = DetectSimdLevel();
+  // the guard for the one time initialization adds a branch that can not be covered
+  static const SimdLevel level = DetectSimdLevel();  // GCOVR_EXCL_BR_LINE
   return level;
 #endif
 }

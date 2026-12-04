@@ -84,6 +84,17 @@ Implementation MakeImplementation(const std::string& name) {
   return {name, Function, &RunBenchmark<Function>};
 }
 
+#ifdef KEYVI_X86_64_SIMD
+/**
+ * The runtime dispatch with a fixed SIMD level, so that every level of the dispatch gets tested, not only the best
+ * level of the CPU.
+ */
+template <SimdLevel Level>
+outgoing_transitions_bitmap_t DispatchWithLevel(const unsigned char* labels) {
+  return OutgoingTransitionsBitmap(labels, Level);
+}
+#endif
+
 /**
  * All implementations available on this CPU, including the runtime dispatch.
  */
@@ -97,13 +108,16 @@ std::vector<Implementation> Implementations() {
   const SimdLevel level = DetectSimdLevel();
 
   implementations.push_back(MakeImplementation<&OutgoingTransitionsBitmapSse2>("sse2"));
+  implementations.push_back(MakeImplementation<&DispatchWithLevel<SimdLevel::SSE2>>("dispatch sse2"));
   if (level == SimdLevel::AVX2 || level == SimdLevel::AVX512BW) {
     implementations.push_back(MakeImplementation<&OutgoingTransitionsBitmapAvx2>("avx2"));
+    implementations.push_back(MakeImplementation<&DispatchWithLevel<SimdLevel::AVX2>>("dispatch avx2"));
   } else {
     BOOST_TEST_MESSAGE("CPU does not support AVX2, skipping the AVX2 implementation");
   }
   if (level == SimdLevel::AVX512BW) {
     implementations.push_back(MakeImplementation<&OutgoingTransitionsBitmapAvx512>("avx512"));
+    implementations.push_back(MakeImplementation<&DispatchWithLevel<SimdLevel::AVX512BW>>("dispatch avx512"));
   } else {
     BOOST_TEST_MESSAGE("CPU does not support AVX-512BW, skipping the AVX-512 implementation");
   }
@@ -216,10 +230,13 @@ BOOST_AUTO_TEST_CASE(RuntimeSelectionUsesBestImplementation) {
 #endif
 
 /**
- * Not a test: measures all implementations and logs the results (e.g. to get numbers for other architectures from CI
- * logs). It only fails if the implementations disagree.
+ * Not a test: measures all implementations and logs the results. It only fails if the implementations disagree.
+ *
+ * Disabled by default, run it explicitly in a release build:
+ *
+ *   unit_test_all --run_test=OutgoingTransitionsTests/OutgoingTransitionsBenchmark --log_level=message
  */
-BOOST_AUTO_TEST_CASE(OutgoingTransitionsBenchmark) {
+BOOST_AUTO_TEST_CASE(OutgoingTransitionsBenchmark, *boost::unit_test::disabled()) {
 #ifdef NDEBUG
   // fits into the L2 cache, the benchmark measures computation not memory
   constexpr size_t BUFFER_SIZE = size_t{64} * 1024;
@@ -273,7 +290,7 @@ BOOST_AUTO_TEST_CASE(OutgoingTransitionsBenchmark) {
 
     // format before logging, the log stream resets the precision
     std::ostringstream result;
-    result << std::left << std::setw(8) << implementation.name << std::right << std::fixed << std::setprecision(2)
+    result << std::left << std::setw(16) << implementation.name << std::right << std::fixed << std::setprecision(2)
            << std::setw(7) << best_nanoseconds / (NUMBER_OF_STATES * ROUNDS) << " ns/state, " << std::setw(5)
            << scalar_nanoseconds / best_nanoseconds << "x scalar";
     BOOST_TEST_MESSAGE("outgoing transitions benchmark: " << result.str());

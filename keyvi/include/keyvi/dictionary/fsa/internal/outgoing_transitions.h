@@ -190,6 +190,23 @@ inline outgoing_transitions_bitmap_t OutgoingTransitionsBitmapNeon(const unsigne
 
 // NOLINTEND(cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-type-reinterpret-cast)
 
+#ifdef KEYVI_X86_64_SIMD
+/**
+ * Compute the bitmap of the outgoing transitions of a state with the implementation for the given SIMD level, the CPU
+ * must support it.
+ */
+inline outgoing_transitions_bitmap_t OutgoingTransitionsBitmap(const unsigned char* labels, SimdLevel level) {
+  switch (level) {
+    case SimdLevel::AVX512BW:
+      return OutgoingTransitionsBitmapAvx512(labels);
+    case SimdLevel::AVX2:
+      return OutgoingTransitionsBitmapAvx2(labels);
+    default:
+      return OutgoingTransitionsBitmapSse2(labels);
+  }
+}
+#endif
+
 /**
  * Compute the bitmap of the outgoing transitions of a state. On x86-64 the implementation is chosen at runtime based
  * on the CPU, on AArch64 NEON is used.
@@ -198,14 +215,7 @@ inline outgoing_transitions_bitmap_t OutgoingTransitionsBitmapNeon(const unsigne
  */
 inline outgoing_transitions_bitmap_t OutgoingTransitionsBitmap(const unsigned char* labels) {
 #ifdef KEYVI_X86_64_SIMD
-  switch (GetSimdLevel()) {
-    case SimdLevel::AVX512BW:
-      return OutgoingTransitionsBitmapAvx512(labels);
-    case SimdLevel::AVX2:
-      return OutgoingTransitionsBitmapAvx2(labels);
-    default:
-      return OutgoingTransitionsBitmapSse2(labels);
-  }
+  return OutgoingTransitionsBitmap(labels, GetSimdLevel());
 #elif defined(KEYVI_AARCH64_NEON)
   return OutgoingTransitionsBitmapNeon(labels);
 #else
