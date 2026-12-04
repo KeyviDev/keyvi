@@ -24,15 +24,13 @@
 #ifndef KEYVI_DICTIONARY_FSA_INTERNAL_OUTGOING_TRANSITIONS_H_
 #define KEYVI_DICTIONARY_FSA_INTERNAL_OUTGOING_TRANSITIONS_H_
 
+#include <array>
 #include <cstdint>
 #include <cstring>
 
 #include "keyvi/dictionary/fsa/internal/intrinsics.h"
 
-namespace keyvi {
-namespace dictionary {
-namespace fsa {
-namespace internal {
+namespace keyvi::dictionary::fsa::internal {
 
 /**
  * Lookup table to find outgoing transitions quickly (in parallel): a transition for symbol c exists if the label at
@@ -40,7 +38,7 @@ namespace internal {
  *
  * Aligned for 64 byte SIMD loads.
  */
-alignas(64) inline constexpr unsigned char OUTGOING_TRANSITIONS_MASK[256] = {
+alignas(64) inline constexpr std::array<unsigned char, 256> OUTGOING_TRANSITIONS_MASK = {
     0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12,
     0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25,
     0x26, 0x27, 0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38,
@@ -56,25 +54,37 @@ alignas(64) inline constexpr unsigned char OUTGOING_TRANSITIONS_MASK[256] = {
     0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xeb, 0xec, 0xed, 0xee, 0xef, 0xf0, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6,
     0xf7, 0xf8, 0xf9, 0xfa, 0xfb, 0xfc, 0xfd, 0xfe, 0xff};
 
-/*
- * All implementations below fill bitmap with the outgoing transitions of a state: bit c (bit c % 64 of word c / 64)
- * is set if labels[c] == c. labels must point to at least 256 readable bytes.
+/**
+ * The outgoing transitions of a state: bit c (bit c % 64 of word c / 64) is set if there is a transition for symbol c.
  */
+using outgoing_transitions_bitmap_t = std::array<uint64_t, 4>;
+
+/*
+ * All implementations below compute the bitmap of the outgoing transitions of a state: bit c is set if
+ * labels[c] == c. labels must point to at least 256 readable bytes.
+ *
+ * labels is a raw pointer into the memory mapped sparse array and the SIMD load intrinsics require casts, so pointer
+ * arithmetic and reinterpret_cast can not be avoided.
+ */
+// NOLINTBEGIN(cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-type-reinterpret-cast)
 
 /**
  * Portable implementation, used if no SIMD implementation is available.
  */
-inline void OutgoingTransitionsBitmapScalar(const unsigned char* labels, uint64_t bitmap[4]) {
-  for (int word = 0; word < 4; ++word) {
-    uint64_t bits = 0;
+inline outgoing_transitions_bitmap_t OutgoingTransitionsBitmapScalar(const unsigned char* labels) {
+  const unsigned char* mask = OUTGOING_TRANSITIONS_MASK.data();
+  outgoing_transitions_bitmap_t bitmap{};
+
+  for (uint64_t& bits : bitmap) {
     // check 8 bytes at a time, memcpy avoids unaligned access and strict aliasing violations,
     // compilers turn it into a plain load
-    for (int part = 0; part < 8; ++part) {
-      const int offset = 64 * word + 8 * part;
-      uint64_t labels_as_ll;
-      uint64_t mask_as_ll;
-      std::memcpy(&labels_as_ll, labels + offset, sizeof(uint64_t));
-      std::memcpy(&mask_as_ll, OUTGOING_TRANSITIONS_MASK + offset, sizeof(uint64_t));
+    for (uint32_t part = 0; part < 8; ++part) {
+      uint64_t labels_as_ll = 0;
+      uint64_t mask_as_ll = 0;
+      std::memcpy(&labels_as_ll, labels, sizeof(uint64_t));
+      std::memcpy(&mask_as_ll, mask, sizeof(uint64_t));
+      labels += sizeof(uint64_t);
+      mask += sizeof(uint64_t);
       const uint64_t xor_labels_with_mask = labels_as_ll ^ mask_as_ll;
 
       // find the zero bytes of all 8 bytes at once: adding 0x7f to the lower 7 bits of a byte sets its high bit if
@@ -85,53 +95,65 @@ inline void OutgoingTransitionsBitmapScalar(const unsigned char* labels, uint64_
 
       // move the high bit of byte i to bit i (byte i is the label of offset + i, little endian): the multiplication
       // shifts it to bit 56 + i without overlapping partial products
-      bits |= (((zero_bytes >> 7) * 0x0102040810204080ULL) >> 56) << (8 * part);
+      bits |= (((zero_bytes >> 7U) * 0x0102040810204080ULL) >> 56U) << (8U * part);
     }
-    bitmap[word] = bits;
   }
+  return bitmap;
 }
 
-#if defined(KEYVI_X86_64_SIMD)
-inline void OutgoingTransitionsBitmapSse2(const unsigned char* labels, uint64_t bitmap[4]) {
+#ifdef KEYVI_X86_64_SIMD
+inline outgoing_transitions_bitmap_t OutgoingTransitionsBitmapSse2(const unsigned char* labels) {
+  const unsigned char* mask = OUTGOING_TRANSITIONS_MASK.data();
+  outgoing_transitions_bitmap_t bitmap{};
+
   // compare 16 labels at a time, movemask turns the byte-wise result into a bit mask
-  for (int word = 0; word < 4; ++word) {
-    uint64_t bits = 0;
-    for (int part = 0; part < 4; ++part) {
-      const int offset = 64 * word + 16 * part;
-      const __m128i labels_m128 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(labels + offset));
-      const __m128i mask_m128 = _mm_load_si128(reinterpret_cast<const __m128i*>(OUTGOING_TRANSITIONS_MASK + offset));
+  for (uint64_t& bits : bitmap) {
+    for (uint32_t part = 0; part < 4; ++part) {
+      const __m128i labels_m128 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(labels));
+      const __m128i mask_m128 = _mm_load_si128(reinterpret_cast<const __m128i*>(mask));
+      labels += 16;
+      mask += 16;
       bits |= static_cast<uint64_t>(static_cast<uint32_t>(_mm_movemask_epi8(_mm_cmpeq_epi8(labels_m128, mask_m128))))
-              << (16 * part);
+              << (16U * part);
     }
-    bitmap[word] = bits;
   }
+  return bitmap;
 }
 
-KEYVI_TARGET_AVX2 inline void OutgoingTransitionsBitmapAvx2(const unsigned char* labels, uint64_t bitmap[4]) {
+KEYVI_TARGET_AVX2 inline outgoing_transitions_bitmap_t OutgoingTransitionsBitmapAvx2(const unsigned char* labels) {
+  const unsigned char* mask = OUTGOING_TRANSITIONS_MASK.data();
+  outgoing_transitions_bitmap_t bitmap{};
+
   // compare 32 labels at a time, movemask turns the byte-wise result into a bit mask
-  for (int word = 0; word < 4; ++word) {
-    const unsigned char* labels_word = labels + 64 * word;
-    const unsigned char* mask_word = OUTGOING_TRANSITIONS_MASK + 64 * word;
-    const __m256i low = _mm256_cmpeq_epi8(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(labels_word)),
-                                          _mm256_load_si256(reinterpret_cast<const __m256i*>(mask_word)));
-    const __m256i high = _mm256_cmpeq_epi8(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(labels_word + 32)),
-                                           _mm256_load_si256(reinterpret_cast<const __m256i*>(mask_word + 32)));
-    bitmap[word] = static_cast<uint64_t>(static_cast<uint32_t>(_mm256_movemask_epi8(low))) |
-                   (static_cast<uint64_t>(static_cast<uint32_t>(_mm256_movemask_epi8(high))) << 32);
+  for (uint64_t& bits : bitmap) {
+    const __m256i low = _mm256_cmpeq_epi8(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(labels)),
+                                          _mm256_load_si256(reinterpret_cast<const __m256i*>(mask)));
+    const __m256i high = _mm256_cmpeq_epi8(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(labels + 32)),
+                                           _mm256_load_si256(reinterpret_cast<const __m256i*>(mask + 32)));
+    labels += 64;
+    mask += 64;
+    bits = static_cast<uint64_t>(static_cast<uint32_t>(_mm256_movemask_epi8(low))) |
+           (static_cast<uint64_t>(static_cast<uint32_t>(_mm256_movemask_epi8(high))) << 32U);
   }
+  return bitmap;
 }
 
-KEYVI_TARGET_AVX512BW inline void OutgoingTransitionsBitmapAvx512(const unsigned char* labels, uint64_t bitmap[4]) {
+KEYVI_TARGET_AVX512BW inline outgoing_transitions_bitmap_t OutgoingTransitionsBitmapAvx512(
+    const unsigned char* labels) {
+  const unsigned char* mask = OUTGOING_TRANSITIONS_MASK.data();
+  outgoing_transitions_bitmap_t bitmap{};
+
   // compare 64 labels at a time, the comparison returns the bit mask directly
-  for (int word = 0; word < 4; ++word) {
-    const __m512i labels_m512 = _mm512_loadu_si512(labels + 64 * word);
-    const __m512i mask_m512 = _mm512_load_si512(OUTGOING_TRANSITIONS_MASK + 64 * word);
-    bitmap[word] = _mm512_cmpeq_epi8_mask(labels_m512, mask_m512);
+  for (uint64_t& bits : bitmap) {
+    bits = _mm512_cmpeq_epi8_mask(_mm512_loadu_si512(labels), _mm512_load_si512(mask));
+    labels += 64;
+    mask += 64;
   }
+  return bitmap;
 }
 #endif
 
-#if defined(KEYVI_AARCH64_NEON)
+#ifdef KEYVI_AARCH64_NEON
 /**
  * Turn 4 byte-wise comparison results of 16 bytes each into a 64 bit mask, bit i is set if byte i matched.
  *
@@ -139,9 +161,9 @@ KEYVI_TARGET_AVX512BW inline void OutgoingTransitionsBitmapAvx512(const unsigned
  * then combine 8 bytes into 1.
  */
 inline uint64_t NeonMoveMask64(uint8x16_t compare0, uint8x16_t compare1, uint8x16_t compare2, uint8x16_t compare3) {
-  static const uint8_t BIT_PER_BYTE[16] = {0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80,
-                                           0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80};
-  const uint8x16_t bit_per_byte = vld1q_u8(BIT_PER_BYTE);
+  static constexpr std::array<uint8_t, 16> BIT_PER_BYTE = {0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80,
+                                                           0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80};
+  const uint8x16_t bit_per_byte = vld1q_u8(BIT_PER_BYTE.data());
 
   uint8x16_t sum0 = vpaddq_u8(vandq_u8(compare0, bit_per_byte), vandq_u8(compare1, bit_per_byte));
   const uint8x16_t sum1 = vpaddq_u8(vandq_u8(compare2, bit_per_byte), vandq_u8(compare3, bit_per_byte));
@@ -150,47 +172,47 @@ inline uint64_t NeonMoveMask64(uint8x16_t compare0, uint8x16_t compare1, uint8x1
   return vgetq_lane_u64(vreinterpretq_u64_u8(sum0), 0);
 }
 
-inline void OutgoingTransitionsBitmapNeon(const unsigned char* labels, uint64_t bitmap[4]) {
-  // compare 16 labels at a time, combine 4 comparisons into a 64 bit word of the bitmap. Not benchmarked on ARM yet.
-  for (int word = 0; word < 4; ++word) {
-    const unsigned char* labels_word = labels + 64 * word;
-    const unsigned char* mask_word = OUTGOING_TRANSITIONS_MASK + 64 * word;
-    bitmap[word] = NeonMoveMask64(vceqq_u8(vld1q_u8(labels_word), vld1q_u8(mask_word)),
-                                  vceqq_u8(vld1q_u8(labels_word + 16), vld1q_u8(mask_word + 16)),
-                                  vceqq_u8(vld1q_u8(labels_word + 32), vld1q_u8(mask_word + 32)),
-                                  vceqq_u8(vld1q_u8(labels_word + 48), vld1q_u8(mask_word + 48)));
+inline outgoing_transitions_bitmap_t OutgoingTransitionsBitmapNeon(const unsigned char* labels) {
+  const unsigned char* mask = OUTGOING_TRANSITIONS_MASK.data();
+  outgoing_transitions_bitmap_t bitmap{};
+
+  // compare 16 labels at a time, combine 4 comparisons into a 64 bit word of the bitmap
+  for (uint64_t& bits : bitmap) {
+    bits = NeonMoveMask64(
+        vceqq_u8(vld1q_u8(labels), vld1q_u8(mask)), vceqq_u8(vld1q_u8(labels + 16), vld1q_u8(mask + 16)),
+        vceqq_u8(vld1q_u8(labels + 32), vld1q_u8(mask + 32)), vceqq_u8(vld1q_u8(labels + 48), vld1q_u8(mask + 48)));
+    labels += 64;
+    mask += 64;
   }
+  return bitmap;
 }
 #endif
 
+// NOLINTEND(cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-type-reinterpret-cast)
+
 /**
- * Fill bitmap with the outgoing transitions of a state. On x86-64 the implementation is chosen at runtime based on
- * the CPU, on AArch64 NEON is used.
+ * Compute the bitmap of the outgoing transitions of a state. On x86-64 the implementation is chosen at runtime based
+ * on the CPU, on AArch64 NEON is used.
  *
  * The runtime selection is worth it: in a traversal benchmark AVX2 measured ~5% faster than SSE2 (AMD Zen 4).
  */
-inline void OutgoingTransitionsBitmap(const unsigned char* labels, uint64_t bitmap[4]) {
-#if defined(KEYVI_X86_64_SIMD)
+inline outgoing_transitions_bitmap_t OutgoingTransitionsBitmap(const unsigned char* labels) {
+#ifdef KEYVI_X86_64_SIMD
   switch (GetSimdLevel()) {
     case SimdLevel::AVX512BW:
-      OutgoingTransitionsBitmapAvx512(labels, bitmap);
-      break;
+      return OutgoingTransitionsBitmapAvx512(labels);
     case SimdLevel::AVX2:
-      OutgoingTransitionsBitmapAvx2(labels, bitmap);
-      break;
+      return OutgoingTransitionsBitmapAvx2(labels);
     default:
-      OutgoingTransitionsBitmapSse2(labels, bitmap);
+      return OutgoingTransitionsBitmapSse2(labels);
   }
 #elif defined(KEYVI_AARCH64_NEON)
-  OutgoingTransitionsBitmapNeon(labels, bitmap);
+  return OutgoingTransitionsBitmapNeon(labels);
 #else
-  OutgoingTransitionsBitmapScalar(labels, bitmap);
+  return OutgoingTransitionsBitmapScalar(labels);
 #endif
 }
 
-} /* namespace internal */
-} /* namespace fsa */
-} /* namespace dictionary */
-} /* namespace keyvi */
+}  // namespace keyvi::dictionary::fsa::internal
 
 #endif  // KEYVI_DICTIONARY_FSA_INTERNAL_OUTGOING_TRANSITIONS_H_

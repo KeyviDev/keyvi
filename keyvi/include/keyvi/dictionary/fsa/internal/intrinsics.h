@@ -52,14 +52,11 @@
 #include <arm_neon.h>
 #endif
 
-#if defined(_MSC_VER)
+#ifdef _MSC_VER
 #include <intrin.h>
 #endif
 
-namespace keyvi {
-namespace dictionary {
-namespace fsa {
-namespace internal {
+namespace keyvi::dictionary::fsa::internal {
 
 /**
  * Count trailing zero bits, the input must not be 0.
@@ -87,10 +84,10 @@ inline uint32_t CountTrailingZeros64(uint64_t value) {
 #endif
 }
 
-#if defined(KEYVI_X86_64_SIMD)
-enum class SimdLevel { SSE2, AVX2, AVX512BW };
+#ifdef KEYVI_X86_64_SIMD
+enum class SimdLevel : uint8_t { SSE2, AVX2, AVX512BW };
 
-#if defined(_MSC_VER)
+#ifdef _MSC_VER
 // also used for clang-cl, __builtin_cpu_supports would require the compiler runtime library
 inline SimdLevel DetectSimdLevel() {
   int info[4];
@@ -132,7 +129,7 @@ inline SimdLevel DetectSimdLevel() {
  * The SIMD instruction set to use, detected once per process.
  */
 inline SimdLevel GetSimdLevel() {
-#if defined(__AVX512BW__)
+#ifdef __AVX512BW__
   // compiled for AVX-512 anyway, no need to check
   return SimdLevel::AVX512BW;
 #else
@@ -142,9 +139,6 @@ inline SimdLevel GetSimdLevel() {
 }
 #endif
 
-} /* namespace internal */
-} /* namespace fsa */
-} /* namespace dictionary */
-} /* namespace keyvi */
+}  // namespace keyvi::dictionary::fsa::internal
 
 #endif  // KEYVI_DICTIONARY_FSA_INTERNAL_INTRINSICS_H_

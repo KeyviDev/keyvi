@@ -35,6 +35,7 @@
 #include "keyvi/dictionary/dictionary_merger_fwd.h"
 #include "keyvi/dictionary/dictionary_properties.h"
 #include "keyvi/dictionary/fsa/internal/constants.h"
+#include "keyvi/dictionary/fsa/internal/intrinsics.h"
 #include "keyvi/dictionary/fsa/internal/memory_map_flags.h"
 #include "keyvi/dictionary/fsa/internal/outgoing_transitions.h"
 #include "keyvi/dictionary/fsa/internal/value_store_factory.h"
@@ -152,14 +153,16 @@ class Automata final {
     // reset the state
     traversal_state->Clear();
 
-    uint64_t bitmap[4];
-    internal::OutgoingTransitionsBitmap(labels_ + starting_state, bitmap);
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+    const auto bitmap = internal::OutgoingTransitionsBitmap(labels_ + starting_state);
 
-    for (int word = 0; word < 4; ++word) {
-      for (uint64_t bits = bitmap[word]; bits != 0; bits &= bits - 1) {
-        const unsigned char symbol = static_cast<unsigned char>(64 * word + internal::CountTrailingZeros64(bits));
+    uint32_t first_symbol_of_word = 0;
+    for (uint64_t bits : bitmap) {
+      for (; bits != 0; bits &= bits - 1) {
+        const auto symbol = static_cast<unsigned char>(first_symbol_of_word + internal::CountTrailingZeros64(bits));
         traversal_state->Add(ResolvePointer(starting_state, symbol), symbol, payload);
       }
+      first_symbol_of_word += 64;
     }
 
     // post, e.g. sort transitions
@@ -183,16 +186,18 @@ class Automata final {
     // reset the state
     traversal_state->Clear();
 
-    uint64_t bitmap[4];
-    internal::OutgoingTransitionsBitmap(labels_ + starting_state, bitmap);
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+    const auto bitmap = internal::OutgoingTransitionsBitmap(labels_ + starting_state);
 
-    for (int word = 0; word < 4; ++word) {
-      for (uint64_t bits = bitmap[word]; bits != 0; bits &= bits - 1) {
-        const unsigned char symbol = static_cast<unsigned char>(64 * word + internal::CountTrailingZeros64(bits));
+    uint32_t first_symbol_of_word = 0;
+    for (uint64_t bits : bitmap) {
+      for (; bits != 0; bits &= bits - 1) {
+        const auto symbol = static_cast<unsigned char>(first_symbol_of_word + internal::CountTrailingZeros64(bits));
         const uint64_t child_state = ResolvePointer(starting_state, symbol);
         const uint32_t weight = GetInnerWeight(child_state);
         traversal_state->Add(child_state, weight != 0 ? weight : parent_weight, symbol, payload);
       }
+      first_symbol_of_word += 64;
     }
 
     // post, e.g. sort transitions

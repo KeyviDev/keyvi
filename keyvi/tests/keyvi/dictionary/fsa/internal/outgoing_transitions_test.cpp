@@ -22,7 +22,6 @@
  * Tests all implementations of OutgoingTransitionsBitmap the CPU supports against a simple reference.
  */
 
-#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -36,15 +35,11 @@
 
 #include "keyvi/dictionary/fsa/internal/outgoing_transitions.h"
 
-namespace keyvi {
-namespace dictionary {
-namespace fsa {
-namespace internal {
+namespace keyvi::dictionary::fsa::internal {
 
 namespace {
 
-using bitmap_t = std::array<uint64_t, 4>;
-using implementation_t = void (*)(const unsigned char*, uint64_t*);
+using implementation_t = outgoing_transitions_bitmap_t (*)(const unsigned char*);
 using benchmark_t = uint64_t (*)(const std::vector<unsigned char>&, const std::vector<uint32_t>&, size_t);
 
 /**
@@ -56,21 +51,22 @@ using benchmark_t = uint64_t (*)(const std::vector<unsigned char>&, const std::v
 template <implementation_t Function>
 uint64_t RunBenchmark(const std::vector<unsigned char>& labels, const std::vector<uint32_t>& states, size_t rounds) {
   // volatile prevents the compiler from computing the bitmaps only once for all rounds
-  const unsigned char* volatile labels_volatile = labels.data();
+  const std::vector<unsigned char>* volatile labels_volatile = &labels;
   uint64_t checksum = 0;
-  uint64_t bitmap[4];
 
   for (size_t round = 0; round < rounds; ++round) {
-    const unsigned char* labels_round = labels_volatile;
+    const std::vector<unsigned char>& labels_round = *labels_volatile;
     for (const uint32_t state : states) {
-      Function(labels_round + state, bitmap);
+      const outgoing_transitions_bitmap_t bitmap = Function(&labels_round[state]);
 
       // reading the bitmap word by word matters: combining the words with vector loads causes store forwarding
       // stalls if the implementation was not inlined
-      for (int word = 0; word < 4; ++word) {
-        for (uint64_t bits = bitmap[word]; bits != 0; bits &= bits - 1) {
-          checksum += 64 * word + CountTrailingZeros64(bits);
+      uint64_t first_symbol_of_word = 0;
+      for (uint64_t bits : bitmap) {
+        for (; bits != 0; bits &= bits - 1) {
+          checksum += first_symbol_of_word + CountTrailingZeros64(bits);
         }
+        first_symbol_of_word += 64;
       }
     }
   }
@@ -97,7 +93,7 @@ std::vector<Implementation> Implementations() {
   implementations.push_back(MakeImplementation<&OutgoingTransitionsBitmapScalar>("scalar"));
   implementations.push_back(MakeImplementation<&OutgoingTransitionsBitmap>("dispatch"));
 
-#if defined(KEYVI_X86_64_SIMD)
+#ifdef KEYVI_X86_64_SIMD
   const SimdLevel level = DetectSimdLevel();
 
   implementations.push_back(MakeImplementation<&OutgoingTransitionsBitmapSse2>("sse2"));
@@ -113,18 +109,18 @@ std::vector<Implementation> Implementations() {
   }
 #endif
 
-#if defined(KEYVI_AARCH64_NEON)
+#ifdef KEYVI_AARCH64_NEON
   implementations.push_back(MakeImplementation<&OutgoingTransitionsBitmapNeon>("neon"));
 #endif
 
   return implementations;
 }
 
-bitmap_t Reference(const unsigned char* labels) {
-  bitmap_t bitmap = {0, 0, 0, 0};
-  for (int symbol = 0; symbol < 256; ++symbol) {
-    if (labels[symbol] == symbol) {
-      bitmap[symbol / 64] |= static_cast<uint64_t>(1) << (symbol % 64);
+outgoing_transitions_bitmap_t Reference(const std::vector<unsigned char>& labels) {
+  outgoing_transitions_bitmap_t bitmap = {0, 0, 0, 0};
+  for (uint32_t symbol = 0; symbol < 256; ++symbol) {
+    if (labels.at(symbol) == symbol) {
+      bitmap.at(symbol / 64) |= static_cast<uint64_t>(1) << (symbol % 64);
     }
   }
   return bitmap;
@@ -139,17 +135,18 @@ bitmap_t Reference(const unsigned char* labels) {
 void CheckAllImplementations(const std::vector<unsigned char>& labels, const std::string& description) {
   static const auto implementations = Implementations();
 
-  for (size_t offset = 0; offset < 64; ++offset) {
-    std::vector<unsigned char> buffer(offset + 256, 0xAA);
-    std::copy(labels.begin(), labels.end(), buffer.begin() + offset);
-    const unsigned char* state_labels = buffer.data() + offset;
+  const outgoing_transitions_bitmap_t expected = Reference(labels);
 
-    const bitmap_t expected = Reference(state_labels);
+  for (size_t offset = 0; offset < 64; ++offset) {
+    // reserve allocates exactly offset + 256 bytes
+    std::vector<unsigned char> buffer(offset, 0xAA);
+    buffer.reserve(offset + 256);
+    buffer.insert(buffer.end(), labels.begin(), labels.end());
+    const unsigned char* state_labels = &buffer[offset];
 
     for (const auto& implementation : implementations) {
       BOOST_TEST_CONTEXT(description << ", implementation " << implementation.name << ", offset " << offset) {
-        bitmap_t actual = {0xdeadbeef, 0xdeadbeef, 0xdeadbeef, 0xdeadbeef};
-        implementation.function(state_labels, actual.data());
+        const outgoing_transitions_bitmap_t actual = implementation.function(state_labels);
         BOOST_CHECK_EQUAL_COLLECTIONS(expected.begin(), expected.end(), actual.begin(), actual.end());
       }
     }
@@ -195,7 +192,7 @@ BOOST_AUTO_TEST_CASE(SingleOutgoingTransition) {
 }
 
 BOOST_AUTO_TEST_CASE(RandomOutgoingTransitions) {
-  std::mt19937 generator(42);
+  std::mt19937 generator(42);  // NOLINT(cert-msc32-c,cert-msc51-cpp): reproducible on purpose
   std::uniform_int_distribution<int> label_distribution(0, 255);
   std::uniform_real_distribution<double> probability_distribution(0.0, 1.0);
 
@@ -212,7 +209,7 @@ BOOST_AUTO_TEST_CASE(RandomOutgoingTransitions) {
   }
 }
 
-#if defined(KEYVI_X86_64_SIMD)
+#ifdef KEYVI_X86_64_SIMD
 BOOST_AUTO_TEST_CASE(RuntimeSelectionUsesBestImplementation) {
   BOOST_CHECK(GetSimdLevel() == DetectSimdLevel());
 }
@@ -223,13 +220,14 @@ BOOST_AUTO_TEST_CASE(RuntimeSelectionUsesBestImplementation) {
  * logs). It only fails if the implementations disagree.
  */
 BOOST_AUTO_TEST_CASE(OutgoingTransitionsBenchmark) {
-#if defined(NDEBUG)
-  constexpr size_t BUFFER_SIZE = 64 * 1024;  // fits into the L2 cache, the benchmark measures computation not memory
+#ifdef NDEBUG
+  // fits into the L2 cache, the benchmark measures computation not memory
+  constexpr size_t BUFFER_SIZE = size_t{64} * 1024;
   constexpr size_t NUMBER_OF_STATES = 4096;
   constexpr size_t ROUNDS = 500;
   constexpr int REPETITIONS = 5;
 
-  std::mt19937 generator(42);
+  std::mt19937 generator(42);  // NOLINT(cert-msc32-c,cert-msc51-cpp): reproducible on purpose
   std::uniform_int_distribution<int> label_distribution(0, 255);
   std::uniform_int_distribution<int> transitions_distribution(1, 3);
   std::uniform_int_distribution<uint32_t> state_distribution(0, BUFFER_SIZE - 1);
@@ -287,7 +285,4 @@ BOOST_AUTO_TEST_CASE(OutgoingTransitionsBenchmark) {
 
 BOOST_AUTO_TEST_SUITE_END()
 
-} /* namespace internal */
-} /* namespace fsa */
-} /* namespace dictionary */
-} /* namespace keyvi */
+}  // namespace keyvi::dictionary::fsa::internal
