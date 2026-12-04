@@ -25,6 +25,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <cstring>
 #include <iomanip>
 #include <random>
 #include <sstream>
@@ -152,10 +153,8 @@ void CheckAllImplementations(const std::vector<unsigned char>& labels, const std
   const outgoing_transitions_bitmap_t expected = Reference(labels);
 
   for (size_t offset = 0; offset < 64; ++offset) {
-    // reserve allocates exactly offset + 256 bytes
-    std::vector<unsigned char> buffer(offset, 0xAA);
-    buffer.reserve(offset + 256);
-    buffer.insert(buffer.end(), labels.begin(), labels.end());
+    std::vector<unsigned char> buffer(offset + 256, 0xAA);
+    std::memcpy(&buffer[offset], labels.data(), labels.size());
     const unsigned char* state_labels = &buffer[offset];
 
     for (const auto& implementation : implementations) {

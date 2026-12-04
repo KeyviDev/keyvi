@@ -31,7 +31,7 @@
 #define KEYVI_SSE42
 #endif
 
-// x86-64: SSE2 is part of the baseline, AVX2 gets selected at runtime, AVX-512 is used if compiled for it
+// x86-64: SSE2 is part of the baseline, AVX2 and AVX-512 get selected at runtime
 #if !defined(KEYVI_DISABLE_OPTIMIZATIONS) && (defined(__x86_64__) || defined(_M_X64))
 #define KEYVI_X86_64_SIMD
 #include <immintrin.h>
@@ -57,19 +57,6 @@
 #endif
 
 namespace keyvi::dictionary::fsa::internal {
-
-/**
- * Count trailing zero bits, the input must not be 0.
- */
-inline uint32_t CountTrailingZeros(uint32_t value) {
-#if defined(_MSC_VER) && !defined(__clang__)
-  unsigned long index;  // NOLINT(runtime/int)
-  _BitScanForward(&index, value);
-  return static_cast<uint32_t>(index);
-#else
-  return static_cast<uint32_t>(__builtin_ctz(value));
-#endif
-}
 
 /**
  * Count trailing zero bits, the input must not be 0.
