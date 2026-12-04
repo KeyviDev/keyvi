@@ -178,6 +178,12 @@ std::vector<unsigned char> NoTransitions() {
 
 BOOST_AUTO_TEST_SUITE(OutgoingTransitionsTests)
 
+BOOST_AUTO_TEST_CASE(LoadLittleEndian) {
+  // the scalar implementation relies on byte i of the loaded integer being byte i in memory, on every byte order
+  const std::array<unsigned char, 8> bytes = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08};
+  BOOST_CHECK_EQUAL(0x0807060504030201ULL, LoadLittleEndian64(bytes.data()));
+}
+
 BOOST_AUTO_TEST_CASE(NoOutgoingTransitions) {
   CheckAllImplementations(NoTransitions(), "no transitions");
 }

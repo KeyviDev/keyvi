@@ -46,7 +46,8 @@
 #endif
 #endif
 
-// AArch64: NEON is part of the baseline, no runtime selection needed. The NEON code assumes little endian.
+// AArch64: NEON is part of the baseline, no runtime selection needed. The NEON code assumes little endian, big endian
+// uses the scalar implementation.
 #if !defined(KEYVI_DISABLE_OPTIMIZATIONS) && (defined(__aarch64__) || defined(_M_ARM64)) && !defined(__AARCH64EB__)
 #define KEYVI_AARCH64_NEON
 #include <arm_neon.h>

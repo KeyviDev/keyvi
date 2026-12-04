@@ -69,6 +69,21 @@ using outgoing_transitions_bitmap_t = std::array<uint64_t, 4>;
 // NOLINTBEGIN(cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-type-reinterpret-cast)
 
 /**
+ * Load 8 bytes into an integer, byte i (counted from the least significant byte) is bytes[i] on every byte order.
+ *
+ * memcpy avoids unaligned access and strict aliasing violations, compilers turn it into a plain load (and a byte swap
+ * on big endian).
+ */
+inline uint64_t LoadLittleEndian64(const unsigned char* bytes) {
+  uint64_t value = 0;
+  std::memcpy(&value, bytes, sizeof(uint64_t));
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+  value = __builtin_bswap64(value);
+#endif
+  return value;
+}
+
+/**
  * Portable implementation, used if no SIMD implementation is available.
  */
 inline outgoing_transitions_bitmap_t OutgoingTransitionsBitmapScalar(const unsigned char* labels) {
@@ -76,16 +91,11 @@ inline outgoing_transitions_bitmap_t OutgoingTransitionsBitmapScalar(const unsig
   outgoing_transitions_bitmap_t bitmap{};
 
   for (uint64_t& bits : bitmap) {
-    // check 8 bytes at a time, memcpy avoids unaligned access and strict aliasing violations,
-    // compilers turn it into a plain load
+    // check 8 bytes at a time
     for (uint32_t part = 0; part < 8; ++part) {
-      uint64_t labels_as_ll = 0;
-      uint64_t mask_as_ll = 0;
-      std::memcpy(&labels_as_ll, labels, sizeof(uint64_t));
-      std::memcpy(&mask_as_ll, mask, sizeof(uint64_t));
+      const uint64_t xor_labels_with_mask = LoadLittleEndian64(labels) ^ LoadLittleEndian64(mask);
       labels += sizeof(uint64_t);
       mask += sizeof(uint64_t);
-      const uint64_t xor_labels_with_mask = labels_as_ll ^ mask_as_ll;
 
       // find the zero bytes of all 8 bytes at once: adding 0x7f to the lower 7 bits of a byte sets its high bit if
       // any of them is set (without carrying into the next byte), or-ing in the byte itself covers the high bit
@@ -93,8 +103,8 @@ inline outgoing_transitions_bitmap_t OutgoingTransitionsBitmapScalar(const unsig
       const uint64_t non_zero_bytes = ((xor_labels_with_mask & low_bits) + low_bits) | xor_labels_with_mask;
       const uint64_t zero_bytes = ~non_zero_bytes & ~low_bits;
 
-      // move the high bit of byte i to bit i (byte i is the label of offset + i, little endian): the multiplication
-      // shifts it to bit 56 + i without overlapping partial products
+      // move the high bit of byte i to bit i (byte i is the label of offset + i): the multiplication shifts it to
+      // bit 56 + i without overlapping partial products
       bits |= (((zero_bytes >> 7U) * 0x0102040810204080ULL) >> 56U) << (8U * part);
     }
   }
