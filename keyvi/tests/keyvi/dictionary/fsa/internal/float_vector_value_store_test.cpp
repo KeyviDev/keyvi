@@ -17,6 +17,7 @@
 
 #include "keyvi/dictionary/fsa/internal/float_vector_value_store.h"
 
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -38,7 +39,9 @@ BOOST_AUTO_TEST_SUITE(FloatVectorValueStoreTest)
 
 BOOST_AUTO_TEST_CASE(minimization) {
   FloatVectorValueStore float_store(
-      keyvi::util::parameters_t{{TEMPORARY_PATH_KEY, "/tmp"}, {"memory_limit_mb", "10"}, {VECTOR_SIZE_KEY, "5"}});
+      keyvi::util::parameters_t{{TEMPORARY_PATH_KEY, std::filesystem::temp_directory_path().string()},
+                                {"memory_limit_mb", "10"},
+                                {VECTOR_SIZE_KEY, "5"}});
   bool no_minimization = false;
   uint64_t v = float_store.AddValue({1.2, 1.3, 1.4, 1.5, 1.6}, &no_minimization);
   BOOST_CHECK_EQUAL(v, 0);
@@ -53,7 +56,9 @@ BOOST_AUTO_TEST_CASE(minimization) {
 
 BOOST_AUTO_TEST_CASE(persistence) {
   FloatVectorValueStore float_store(
-      keyvi::util::parameters_t{{TEMPORARY_PATH_KEY, "/tmp"}, {"memory_limit_mb", "10"}, {VECTOR_SIZE_KEY, "5"}});
+      keyvi::util::parameters_t{{TEMPORARY_PATH_KEY, std::filesystem::temp_directory_path().string()},
+                                {"memory_limit_mb", "10"},
+                                {VECTOR_SIZE_KEY, "5"}});
   bool no_minimization = false;
 
   std::vector<float> v({1.2, 1.3, 1.4, 1.5, 1.6});

@@ -37,7 +37,7 @@ jobs:
       fail-fast: false
       matrix:
         type: ['Release', 'Debug']
-        os: ['macos-latest', 'ubuntu-24.04', 'ubuntu-24.04-arm']
+        os: ['macos-latest', 'ubuntu-24.04', 'ubuntu-24.04-arm', 'windows-latest']
     steps:
       - name: install Linux deps
         if: runner.os == 'Linux'
@@ -54,26 +54,84 @@ jobs:
       - name: checkout from git
         uses: actions/checkout@v7
 
+      # cache built vcpkg packages, building boost from source takes a long time
+      - name: restore vcpkg binary cache
+        if: runner.os == 'Windows'
+        id: vcpkg-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ github.workspace }}/vcpkg-binary-cache
+          key: vcpkg-x64-windows-${{ hashFiles('.github/workflows/keyvi.yml') }}
+          # vcpkg only rebuilds packages whose ABI changed, so an older cache is still useful
+          restore-keys: vcpkg-x64-windows-
+      # boost libraries: everything keyvi or the bundled 3rdparty code (msgpack-c) includes directly
+      - name: install Windows deps
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/vcpkg-binary-cache
+        run: |
+          New-Item -ItemType Directory -Force -Path $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+          & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install --triplet x64-windows `
+            boost-program-options boost-iostreams boost-filesystem boost-test boost-process `
+            boost-algorithm boost-container boost-container-hash boost-format boost-heap boost-interprocess `
+            boost-lexical-cast boost-range boost-sort `
+            boost-assert boost-fusion boost-optional boost-predef boost-preprocessor boost-utility boost-variant `
+            zlib snappy zstd
+          # picked up by the cmake configure step, ninja keeps the binaries in build/ like on the other platforms
+          "CMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" >> $env:GITHUB_ENV
+          "CMAKE_GENERATOR=Ninja" >> $env:GITHUB_ENV
+      # save right after installing, a cache action saves only if the whole job succeeds
+      - name: save vcpkg binary cache
+        if: runner.os == 'Windows' && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ github.workspace }}/vcpkg-binary-cache
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
+      - name: set up MSVC environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
       - name: ccache
         uses: hendrikmuhs/ccache-action@v1.2.26
         with:
           key: ${{ matrix.os }}-${{ matrix.type }}
+          # windows debug objects embed the debug info, see below
+          max-size: ${{ runner.os == 'Windows' && '2G' || '500MB' }}
 
+      # windows: embed debug info in the objects (/Z7), ccache can not cache /Zi (shared pdb file)
       - name: configure with cmake
         run: >
           cmake -S . -B build
           -D CMAKE_BUILD_TYPE=${{ matrix.type }}
           -D CMAKE_C_COMPILER_LAUNCHER=ccache
           -D CMAKE_CXX_COMPILER_LAUNCHER=ccache
+          ${{ runner.os == 'Windows' && '-D CMAKE_POLICY_DEFAULT_CMP0141=NEW -D CMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded' || '' }}
 
       - name: build with cmake
+        shell: bash
         run: |
           echo "::add-matcher::.github/problem-matchers/gcc.json"
           # limit jobs: a bare --parallel means unlimited `make -j`, which exhausts runner memory
-          cmake --build build --parallel $(getconf _NPROCESSORS_ONLN)
+          # windows: keep going after errors, to see all of them in one run
+          cmake --build build --parallel $(getconf _NPROCESSORS_ONLN) ${{ runner.os == 'Windows' && '-- -k 0' || '' }}
           echo "::remove-matcher owner=gcc-clang::"
 
       - name: Unit tests
         id: unit_tests
+        if: runner.os != 'Windows'
+        shell: bash
         run: |
          build/unit_test_all -l unit_scope
+
+      # pwsh: bash does not report the real exit code of a crashed process (e.g. 0xC0000005, access violation)
+      - name: Unit tests (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          build/unit_test_all.exe -l unit_scope
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            "unit tests failed with exit code {0} (0x{0:X8})" -f $code
+            exit 1
+          }
