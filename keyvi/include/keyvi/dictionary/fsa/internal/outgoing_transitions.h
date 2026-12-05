@@ -130,6 +130,8 @@ inline outgoing_transitions_bitmap_t OutgoingTransitionsBitmapSse2(const unsigne
   return bitmap;
 }
 
+// AVX2 and AVX-512 only run if the CPU supports them, which varies between CI runners: exclude them from coverage
+// GCOVR_EXCL_START
 KEYVI_TARGET_AVX2 inline outgoing_transitions_bitmap_t OutgoingTransitionsBitmapAvx2(const unsigned char* labels) {
   const unsigned char* mask = OUTGOING_TRANSITIONS_MASK.data();
   outgoing_transitions_bitmap_t bitmap{};
@@ -161,6 +163,7 @@ KEYVI_TARGET_AVX512BW inline outgoing_transitions_bitmap_t OutgoingTransitionsBi
   }
   return bitmap;
 }
+// GCOVR_EXCL_STOP
 #endif
 
 #ifdef KEYVI_AARCH64_NEON
@@ -207,10 +210,12 @@ inline outgoing_transitions_bitmap_t OutgoingTransitionsBitmapNeon(const unsigne
  */
 inline outgoing_transitions_bitmap_t OutgoingTransitionsBitmap(const unsigned char* labels, SimdLevel level) {
   switch (level) {
+    // GCOVR_EXCL_START: depends on the CPU, see above
     case SimdLevel::AVX512BW:
       return OutgoingTransitionsBitmapAvx512(labels);
     case SimdLevel::AVX2:
       return OutgoingTransitionsBitmapAvx2(labels);
+    // GCOVR_EXCL_STOP
     default:
       return OutgoingTransitionsBitmapSse2(labels);
   }
