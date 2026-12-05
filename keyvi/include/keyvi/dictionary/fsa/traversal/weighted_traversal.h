@@ -25,8 +25,10 @@
 #ifndef KEYVI_DICTIONARY_FSA_TRAVERSAL_WEIGHTED_TRAVERSAL_H_
 #define KEYVI_DICTIONARY_FSA_TRAVERSAL_WEIGHTED_TRAVERSAL_H_
 
-#include <algorithm>
 #include <cstdint>
+#include <utility>
+
+#include <boost/sort/spinsort/spinsort.hpp>
 
 #include "keyvi/dictionary/fsa/traversal/traversal_base.h"
 
@@ -68,10 +70,20 @@ inline void TraversalState<WeightedTransition>::Add(uint64_t s, uint32_t weight,
 
 template <>
 inline void TraversalState<WeightedTransition>::PostProcess(TraversalPayload<WeightedTransition>* payload) {
-  if (traversal_state_payload.transitions.size() > 0) {
-    std::stable_sort(traversal_state_payload.transitions.begin(), traversal_state_payload.transitions.end(),
-                     WeightedTransitionCompare);
+  auto& transitions = traversal_state_payload.transitions;
+
+  // sort by weight, stable: transitions with equal weight keep their order (ascending label). Most states have only a
+  // few transitions, 0 to 2 are handled directly, spinsort sorts small ranges in place without allocating memory
+  if (transitions.size() < 2) {
+    return;
   }
+  if (transitions.size() == 2) {
+    if (WeightedTransitionCompare(transitions[1], transitions[0])) {
+      std::swap(transitions[0], transitions[1]);
+    }
+    return;
+  }
+  boost::sort::spinsort(transitions.begin(), transitions.end(), WeightedTransitionCompare);
 }
 
 template <>
