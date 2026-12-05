@@ -26,7 +26,7 @@
 #ifndef KEYVI_TESTING_INDEX_MOCK_H_
 #define KEYVI_TESTING_INDEX_MOCK_H_
 
-#include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -84,7 +84,8 @@ class IndexMock final {
       std::ofstream out_stream(tmp_filename.string(), std::ios::binary);
       msgpack::pack(out_stream, deleted_keys);
     }
-    std::rename(tmp_filename.string().c_str(), filename.string().c_str());
+    // replaces an existing file on all platforms, unlike std::rename on windows
+    std::filesystem::rename(tmp_filename.string(), filename.string());
   }
 
   std::string GetIndexFolder() const { return mock_index_.string(); }

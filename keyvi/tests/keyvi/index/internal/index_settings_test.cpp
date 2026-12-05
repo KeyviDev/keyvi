@@ -38,7 +38,11 @@ BOOST_AUTO_TEST_SUITE(IndexSettingsTests)
 BOOST_AUTO_TEST_CASE(defaultkeyvimergerbin) {
   IndexSettings settings({});
 
+#ifdef _WIN32
+  BOOST_CHECK_EQUAL(std::string("keyvimerger.exe"), settings.GetKeyviMergerBin());
+#else
   BOOST_CHECK_EQUAL(std::string("keyvimerger"), settings.GetKeyviMergerBin());
+#endif
 }
 
 BOOST_AUTO_TEST_SUITE_END()

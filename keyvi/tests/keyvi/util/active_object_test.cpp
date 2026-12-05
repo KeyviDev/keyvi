@@ -60,8 +60,9 @@ BOOST_AUTO_TEST_CASE(scheduledtasktimingemptyqueue) {
 }
 
 BOOST_AUTO_TEST_CASE(scheduledtasktimingfullqueue) {
-#if defined(OS_MACOSX)
+#if defined(OS_MACOSX) || defined(_WIN32)
   // skip this test on osx to avoid failures on travis CI
+  // windows: sleeps and timed waits are rounded up to the timer resolution (~15.6ms), too coarse for 8ms intervals
   return;
 #endif
   std::ostringstream string_stream;

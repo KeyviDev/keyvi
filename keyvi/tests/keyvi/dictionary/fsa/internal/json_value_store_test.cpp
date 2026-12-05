@@ -24,6 +24,7 @@
 
 #include "keyvi/dictionary/fsa/internal/json_value_store.h"
 
+#include <filesystem>
 #include <string>
 
 #include <boost/filesystem.hpp>
@@ -43,7 +44,8 @@ namespace internal {
 BOOST_AUTO_TEST_SUITE(JsonValueTest)
 
 BOOST_AUTO_TEST_CASE(minimization) {
-  JsonValueStore strings(keyvi::util::parameters_t{{TEMPORARY_PATH_KEY, "/tmp"}, {"memory_limit_mb", "10"}});
+  JsonValueStore strings(keyvi::util::parameters_t{
+      {TEMPORARY_PATH_KEY, std::filesystem::temp_directory_path().string()}, {"memory_limit_mb", "10"}});
   bool no_minimization = false;
   uint64_t v = strings.AddValue("{\"mytestvalue\":25, \"mytestvalue2\":23}", &no_minimization);
   BOOST_CHECK_EQUAL(v, 0);
@@ -57,7 +59,8 @@ BOOST_AUTO_TEST_CASE(minimization) {
 }
 
 BOOST_AUTO_TEST_CASE(minimization_largevalues) {
-  JsonValueStore values(keyvi::util::parameters_t{{TEMPORARY_PATH_KEY, "/tmp"}, {"memory_limit_mb", "10"}});
+  JsonValueStore values(keyvi::util::parameters_t{{TEMPORARY_PATH_KEY, std::filesystem::temp_directory_path().string()},
+                                                  {"memory_limit_mb", "10"}});
   bool no_minimization = false;
   // create a value that is longer than a ushort can store
   std::string value = "{\"";
@@ -76,7 +79,8 @@ BOOST_AUTO_TEST_CASE(minimization_largevalues) {
 
 BOOST_AUTO_TEST_CASE(minimization_largevalue_small_memory) {
   // combination of small value store and large values, spawning more than 1 chunk
-  JsonValueStore values(keyvi::util::parameters_t{{TEMPORARY_PATH_KEY, "/tmp"}, {"memory_limit", "500000"}});
+  JsonValueStore values(keyvi::util::parameters_t{{TEMPORARY_PATH_KEY, std::filesystem::temp_directory_path().string()},
+                                                  {"memory_limit", "500000"}});
   bool no_minimization = false;
   // create a value that almost fills the 1st chunk
   std::string padding_value = "{\"";
@@ -103,7 +107,8 @@ BOOST_AUTO_TEST_CASE(minimization_largevalue_small_memory) {
 }
 
 BOOST_AUTO_TEST_CASE(minimization2) {
-  JsonValueStore strings(keyvi::util::parameters_t{{TEMPORARY_PATH_KEY, "/tmp"}, {"memory_limit_mb", "10"}});
+  JsonValueStore strings(keyvi::util::parameters_t{
+      {TEMPORARY_PATH_KEY, std::filesystem::temp_directory_path().string()}, {"memory_limit_mb", "10"}});
   bool no_minimization = false;
 
   uint64_t v = strings.AddValue(
@@ -116,7 +121,8 @@ BOOST_AUTO_TEST_CASE(minimization2) {
 }
 
 BOOST_AUTO_TEST_CASE(persistence) {
-  JsonValueStore json_value_store(keyvi::util::parameters_t{{TEMPORARY_PATH_KEY, "/tmp"}, {"memory_limit_mb", "10"}});
+  JsonValueStore json_value_store(keyvi::util::parameters_t{
+      {TEMPORARY_PATH_KEY, std::filesystem::temp_directory_path().string()}, {"memory_limit_mb", "10"}});
   bool no_minimization = false;
   std::string value = "{\"";
   value += std::string(60000, 'a');

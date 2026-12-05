@@ -32,8 +32,25 @@
 #include <cstdint>
 #include <string>
 
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+#endif
+
 namespace keyvi {
 namespace util {
+
+/**
+ * Index of the most significant set bit, the input must not be 0.
+ */
+inline uint32_t MostSignificantBit64(uint64_t value) {
+#if defined(_MSC_VER) && !defined(__clang__)
+  unsigned long index;  // NOLINT(runtime/int)
+  _BitScanReverse64(&index, value);
+  return static_cast<uint32_t>(index);
+#else
+  return static_cast<uint32_t>(63 - __builtin_clzll(value));
+#endif
+}
 
 /**
  * Encodes an unsigned variable-length integer using the MSB algorithm.
@@ -104,7 +121,7 @@ size_t getVarIntLength(int_t value) {
 // this specialization is roughly twice as fast as the loop
 template <>
 inline size_t getVarIntLength(uint64_t value) {
-  uint32_t log2value = 63 ^ static_cast<uint32_t>(__builtin_clzll(value | 0x1));
+  const uint32_t log2value = MostSignificantBit64(value | 0x1U);
   return static_cast<size_t>((log2value * 9 + 73) / 64);
 }
 
@@ -115,7 +132,7 @@ inline size_t getVarIntLength(uint64_t value) {
  */
 template <typename int_t = uint64_t>
 size_t getVarShortLength(int_t value) {
-  unsigned bit_index = 63 - __builtin_clzll(value | 1);
+  unsigned bit_index = MostSignificantBit64(value | 1);
   return 1 + (bit_index / 15);
 }
 

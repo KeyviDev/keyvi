@@ -38,13 +38,18 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "Minimum OS X deployment version")
 
 # keyvi specific compile options, definitions and flags
-set (_KEVYI_COMPILE_OPTIONS "-Wall")
 set (_KEYVI_COMPILE_DEFINITIONS "RAPIDJSON_HAS_STDSTRING")
 
-if(${CMAKE_SYSTEM_PROCESSOR} STREQUAL "x86_64")
-    set (_KEYVI_CXX_FLAGS "-msse4.2")
-    message( STATUS "Architecture: ${CMAKE_SYSTEM_PROCESSOR} detected: added -msse4.2 compile flag")
-endif()
+if (MSVC)
+    # /utf-8: sources and tests contain utf-8 literals, /bigobj: template heavy code exceeds the default section limit
+    set (_KEVYI_COMPILE_OPTIONS "/W3 /utf-8 /bigobj")
+else ()
+    set (_KEVYI_COMPILE_OPTIONS "-Wall")
+    if(${CMAKE_SYSTEM_PROCESSOR} STREQUAL "x86_64")
+        set (_KEYVI_CXX_FLAGS "-msse4.2")
+        message( STATUS "Architecture: ${CMAKE_SYSTEM_PROCESSOR} detected: added -msse4.2 compile flag")
+    endif()
+endif ()
 
 set (_OS_LIBRARIES "")
 
@@ -53,9 +58,11 @@ if (${CMAKE_SYSTEM_NAME} MATCHES "Darwin")
     set (_KEYVI_COMPILE_DEFINITIONS "${_KEYVI_COMPILE_DEFINITIONS} OS_MACOSX")
 endif()
 
-# build type specific settings
-set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} -ggdb3")
-set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -O3 -DNDEBUG")
+# build type specific settings, MSVC uses the cmake defaults
+if (NOT MSVC)
+    set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} -ggdb3")
+    set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -O3 -DNDEBUG")
+endif ()
 # coverage build type (gcc/clang): -fprofile-update=atomic avoids corrupt counters in multi-threaded code
 set(CMAKE_CXX_FLAGS_COVERAGE "${CMAKE_CXX_FLAGS_DEBUG} -O0 --coverage -fprofile-update=atomic")
 set(CMAKE_C_FLAGS_COVERAGE "${CMAKE_C_FLAGS_DEBUG} -O0 --coverage -fprofile-update=atomic")
@@ -123,6 +130,9 @@ if (WIN32)
 
   # required for endian specific functions
   list(APPEND _OS_LIBRARIES "ws2_32")
+
+  # windows.h must not include the old winsock.h, boost asio (used by boost process) requires winsock2.h
+  set (_KEYVI_COMPILE_DEFINITIONS "${_KEYVI_COMPILE_DEFINITIONS} WIN32_LEAN_AND_MEAN")
 endif (WIN32)
 
 # Zlib
@@ -247,12 +257,12 @@ if(KEYVI_TESTS)
       get_filename_component(UTF_PATH ${LIB} PATH)
     if(EXISTS "${UTF_PATH}/${UTF_BASE_NAME}.dll")
         add_custom_command(TARGET unit_test_all POST_BUILD
-          COMMAND ${CMAKE_COMMAND} -E copy "${UTF_PATH}/${UTF_BASE_NAME}.dll" ${CMAKE_CURRENT_BINARY_DIR}/${CMAKE_BUILD_TYPE}
+          COMMAND ${CMAKE_COMMAND} -E copy "${UTF_PATH}/${UTF_BASE_NAME}.dll" $<TARGET_FILE_DIR:unit_test_all>
           )
     # zlib might be stored in a different folder
     elseif(EXISTS "${UTF_PATH}/../bin/${UTF_BASE_NAME}.dll")
         add_custom_command(TARGET unit_test_all POST_BUILD
-          COMMAND ${CMAKE_COMMAND} -E copy "${UTF_PATH}/../bin/${UTF_BASE_NAME}.dll" ${CMAKE_CURRENT_BINARY_DIR}/${CMAKE_BUILD_TYPE}
+          COMMAND ${CMAKE_COMMAND} -E copy "${UTF_PATH}/../bin/${UTF_BASE_NAME}.dll" $<TARGET_FILE_DIR:unit_test_all>
           )
     endif()
     endforeach()
