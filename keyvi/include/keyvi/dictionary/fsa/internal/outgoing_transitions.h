@@ -209,8 +209,9 @@ inline outgoing_transitions_bitmap_t OutgoingTransitionsBitmapNeon(const unsigne
  * must support it.
  */
 inline outgoing_transitions_bitmap_t OutgoingTransitionsBitmap(const unsigned char* labels, SimdLevel level) {
-  switch (level) {
-    // GCOVR_EXCL_START: depends on the CPU, see above
+  // the cases taken depend on the CPU, see above
+  switch (level) {  // GCOVR_EXCL_BR_LINE
+    // GCOVR_EXCL_START
     case SimdLevel::AVX512BW:
       return OutgoingTransitionsBitmapAvx512(labels);
     case SimdLevel::AVX2:
