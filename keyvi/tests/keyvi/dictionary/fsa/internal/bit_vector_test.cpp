@@ -41,7 +41,7 @@ BOOST_AUTO_TEST_CASE(size) {
   BitVector<1> a;
 
   BOOST_CHECK(a.bits_.size() == 1);
-  auto number_of_bits = sizeof(a.bits_[0]);
+  auto number_of_bits = sizeof(a.bits_[0]) * 8;
   if (number_of_bits == 32) {
     BitVector<32> b;
     BOOST_CHECK(b.bits_.size() == 2);

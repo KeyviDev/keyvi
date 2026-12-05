@@ -36,7 +36,7 @@ namespace compression {
 BOOST_AUTO_TEST_SUITE(PredictiveCompressionTests)
 
 // todo: crashes on windows
-#if not defined(_WIN32)
+#ifndef _WIN32
 
 BOOST_AUTO_TEST_CASE(CompressAndUncompress) {
   std::istringstream corpus(

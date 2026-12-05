@@ -19,10 +19,12 @@
 #define KEYVI_INDEX_INTERNAL_SEGMENT_H_
 
 #include <cstdio>
+#include <filesystem>
 #include <memory>
 #include <mutex>  //NOLINT
 #include <set>
 #include <string>
+#include <system_error>
 #include <unordered_set>
 #include <vector>
 
@@ -246,7 +248,9 @@ class Segment final : public ReadOnlySegment {
       std::ofstream out_stream(deleted_keys_swap_filename_.string(), std::ios::binary);
       msgpack::pack(out_stream, deleted_keys);
     }
-    std::rename(deleted_keys_swap_filename_.string().c_str(), filename.c_str());
+    // unlike std::rename, replaces an existing file on windows, too
+    std::error_code error_code;
+    std::filesystem::rename(deleted_keys_swap_filename_.string(), filename, error_code);
   }
 };  // namespace internal
 

@@ -36,12 +36,14 @@ namespace internal {
 // The name of the suite must be a different name to your class
 BOOST_AUTO_TEST_SUITE(MemoryMapFlagsTests)
 
+#ifndef _WIN32
+
 BOOST_AUTO_TEST_CASE(MemoryMapFlagsTestLazy) {
   loading_strategy_types strategy = loading_strategy_types::lazy;
   auto key_advise_flags = MemoryMapFlags::FSAGetMemoryMapAdvices(strategy);
   auto value_advise_flags = MemoryMapFlags::ValuesGetMemoryMapAdvices(strategy);
 
-#if not defined(OS_MACOSX)
+#ifndef OS_MACOSX
   int key_flags = MemoryMapFlags::FSAGetMemoryMapOptions(strategy);
   int value_flags = MemoryMapFlags::ValuesGetMemoryMapOptions(strategy);
   // no map populate
@@ -58,7 +60,7 @@ BOOST_AUTO_TEST_CASE(MemoryMapFlagsTestPopulate) {
   auto key_advise_flags = MemoryMapFlags::FSAGetMemoryMapAdvices(strategy);
   auto value_advise_flags = MemoryMapFlags::ValuesGetMemoryMapAdvices(strategy);
 
-#if not defined(OS_MACOSX)
+#ifndef OS_MACOSX
   int key_flags = MemoryMapFlags::FSAGetMemoryMapOptions(strategy);
   int value_flags = MemoryMapFlags::ValuesGetMemoryMapOptions(strategy);
   // map populate
@@ -75,7 +77,7 @@ BOOST_AUTO_TEST_CASE(MemoryMapFlagsTestPopulate_key_part) {
   auto key_advise_flags = MemoryMapFlags::FSAGetMemoryMapAdvices(strategy);
   auto value_advise_flags = MemoryMapFlags::ValuesGetMemoryMapAdvices(strategy);
 
-#if not defined(OS_MACOSX)
+#ifndef OS_MACOSX
   int key_flags = MemoryMapFlags::FSAGetMemoryMapOptions(strategy);
   int value_flags = MemoryMapFlags::ValuesGetMemoryMapOptions(strategy);
   // no map populate
@@ -92,7 +94,7 @@ BOOST_AUTO_TEST_CASE(MemoryMapFlagsTestPopulate_lazy) {
   auto key_advise_flags = MemoryMapFlags::FSAGetMemoryMapAdvices(strategy);
   auto value_advise_flags = MemoryMapFlags::ValuesGetMemoryMapAdvices(strategy);
 
-#if not defined(OS_MACOSX)
+#ifndef OS_MACOSX
   int key_flags = MemoryMapFlags::FSAGetMemoryMapOptions(strategy);
   int value_flags = MemoryMapFlags::ValuesGetMemoryMapOptions(strategy);
   // no map populate
@@ -109,7 +111,7 @@ BOOST_AUTO_TEST_CASE(MemoryMapFlagsTestlazy_no_readahead) {
   auto key_advise_flags = MemoryMapFlags::FSAGetMemoryMapAdvices(strategy);
   auto value_advise_flags = MemoryMapFlags::ValuesGetMemoryMapAdvices(strategy);
 
-#if not defined(OS_MACOSX)
+#ifndef OS_MACOSX
   int key_flags = MemoryMapFlags::FSAGetMemoryMapOptions(strategy);
   int value_flags = MemoryMapFlags::ValuesGetMemoryMapOptions(strategy);
   // no map populate
@@ -126,7 +128,7 @@ BOOST_AUTO_TEST_CASE(MemoryMapFlagsTestlazy_no_readahead_value_part) {
   auto key_advise_flags = MemoryMapFlags::FSAGetMemoryMapAdvices(strategy);
   auto value_advise_flags = MemoryMapFlags::ValuesGetMemoryMapAdvices(strategy);
 
-#if not defined(OS_MACOSX)
+#ifndef OS_MACOSX
   int key_flags = MemoryMapFlags::FSAGetMemoryMapOptions(strategy);
   int value_flags = MemoryMapFlags::ValuesGetMemoryMapOptions(strategy);
   // no map populate
@@ -143,7 +145,7 @@ BOOST_AUTO_TEST_CASE(MemoryMapFlagsTestpopulate_key_part_no_readahead_value_part
   auto key_advise_flags = MemoryMapFlags::FSAGetMemoryMapAdvices(strategy);
   auto value_advise_flags = MemoryMapFlags::ValuesGetMemoryMapAdvices(strategy);
 
-#if not defined(OS_MACOSX)
+#ifndef OS_MACOSX
   int key_flags = MemoryMapFlags::FSAGetMemoryMapOptions(strategy);
   int value_flags = MemoryMapFlags::ValuesGetMemoryMapOptions(strategy);
   // no map populate
@@ -154,6 +156,26 @@ BOOST_AUTO_TEST_CASE(MemoryMapFlagsTestpopulate_key_part_no_readahead_value_part
   BOOST_CHECK(key_advise_flags == boost::interprocess::mapped_region::advice_types::advice_normal);
   BOOST_CHECK(value_advise_flags == boost::interprocess::mapped_region::advice_types::advice_random);
 }
+
+#else  // _WIN32
+
+// windows has no comparable fine-grained control, all strategies use the defaults
+BOOST_AUTO_TEST_CASE(MemoryMapFlagsTestWindowsDefaults) {
+  for (const auto strategy :
+       {loading_strategy_types::default_os, loading_strategy_types::lazy, loading_strategy_types::populate,
+        loading_strategy_types::populate_key_part, loading_strategy_types::populate_lazy,
+        loading_strategy_types::lazy_no_readahead, loading_strategy_types::lazy_no_readahead_value_part,
+        loading_strategy_types::populate_key_part_no_readahead_value_part}) {
+    BOOST_CHECK(MemoryMapFlags::FSAGetMemoryMapOptions(strategy) == boost::interprocess::default_map_options);
+    BOOST_CHECK(MemoryMapFlags::ValuesGetMemoryMapOptions(strategy) == boost::interprocess::default_map_options);
+    BOOST_CHECK(MemoryMapFlags::FSAGetMemoryMapAdvices(strategy) ==
+                boost::interprocess::mapped_region::advice_types::advice_normal);
+    BOOST_CHECK(MemoryMapFlags::ValuesGetMemoryMapAdvices(strategy) ==
+                boost::interprocess::mapped_region::advice_types::advice_normal);
+  }
+}
+
+#endif  // _WIN32
 
 BOOST_AUTO_TEST_SUITE_END()
 
