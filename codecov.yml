@@ -1,0 +1,9 @@
+# Codecov configuration, see https://docs.codecov.com/docs/codecovyml-reference
+
+coverage:
+  status:
+    project:
+      default:
+        # the multi-threaded index code (merges, writer worker) covers a few lines more or less depending on timing,
+        # allow a small drop of the overall coverage without failing the check
+        threshold: 0.2%
