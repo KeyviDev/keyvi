@@ -7,6 +7,8 @@ on:
   # Triggers the workflow on push or pull request events but only for the master branch
   push:
     paths-ignore:
+      - '.github/dependabot.yml'
+      - '.github/workflows/pre-commit*.yml'
       - '.github/workflows/docs.yml'
       - '.github/workflows/python**.yml'
       - '.github/workflows/rust**.yml'
@@ -18,6 +20,8 @@ on:
   pull_request:
     branches: [ master ]
     paths-ignore:
+      - '.github/dependabot.yml'
+      - '.github/workflows/pre-commit*.yml'
       - '.github/workflows/docs.yml'
       - '.github/workflows/python**.yml'
       - '.github/workflows/rust**.yml'
@@ -37,7 +41,7 @@ jobs:
       fail-fast: false
       matrix:
         type: ['Release', 'Debug']
-        os: ['macos-latest', 'ubuntu-24.04']
+        os: ['macos-latest', 'ubuntu-24.04', 'ubuntu-24.04-arm', 'windows-latest']
     steps:
       - name: install Linux deps
         if: runner.os == 'Linux'
@@ -54,26 +58,51 @@ jobs:
       - name: checkout from git
         uses: actions/checkout@v7
 
+      # vcpkg dependencies, MSVC and cmake setup (vcpkg toolchain, ninja)
+      - name: install Windows deps
+        if: runner.os == 'Windows'
+        uses: ./.github/actions/windows-deps
+
       - name: ccache
         uses: hendrikmuhs/ccache-action@v1.2.26
         with:
           key: ${{ matrix.os }}-${{ matrix.type }}
+          # windows debug objects embed the debug info, see below
+          max-size: ${{ runner.os == 'Windows' && '2G' || '500MB' }}
 
+      # windows: embed debug info in the objects (/Z7), ccache can not cache /Zi (shared pdb file)
       - name: configure with cmake
         run: >
           cmake -S . -B build
           -D CMAKE_BUILD_TYPE=${{ matrix.type }}
           -D CMAKE_C_COMPILER_LAUNCHER=ccache
           -D CMAKE_CXX_COMPILER_LAUNCHER=ccache
+          ${{ runner.os == 'Windows' && '-D CMAKE_POLICY_DEFAULT_CMP0141=NEW -D CMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded' || '' }}
 
       - name: build with cmake
+        shell: bash
         run: |
           echo "::add-matcher::.github/problem-matchers/gcc.json"
           # limit jobs: a bare --parallel means unlimited `make -j`, which exhausts runner memory
-          cmake --build build --parallel $(getconf _NPROCESSORS_ONLN)
+          # windows: keep going after errors, to see all of them in one run
+          cmake --build build --parallel $(getconf _NPROCESSORS_ONLN) ${{ runner.os == 'Windows' && '-- -k 0' || '' }}
           echo "::remove-matcher owner=gcc-clang::"
 
       - name: Unit tests
         id: unit_tests
+        if: runner.os != 'Windows'
+        shell: bash
         run: |
          build/unit_test_all -l unit_scope
+
+      # pwsh: bash does not report the real exit code of a crashed process (e.g. 0xC0000005, access violation)
+      - name: Unit tests (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          build/unit_test_all.exe -l unit_scope
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            "unit tests failed with exit code {0} (0x{0:X8})" -f $code
+            exit 1
+          }

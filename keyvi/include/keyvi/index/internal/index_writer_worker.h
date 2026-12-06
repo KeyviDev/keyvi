@@ -30,6 +30,7 @@
 #include <atomic>
 #include <condition_variable>  //NOLINT
 #include <ctime>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <list>
@@ -488,8 +489,8 @@ class IndexWriterWorker final {
   static void WriteToc(const IndexPayload* payload) {
     TRACE("write new TOC");
 
-    std::ofstream out_stream(payload->index_toc_file_part_.string());
     {
+      std::ofstream out_stream(payload->index_toc_file_part_.string());
       rapidjson::OStreamWrapper ostream_wrapper(out_stream);
       rapidjson::Writer<rapidjson::OStreamWrapper> writer(ostream_wrapper);
 
@@ -506,7 +507,8 @@ class IndexWriterWorker final {
       writer.EndArray();
       writer.EndObject();
     }
-    boost::filesystem::rename(payload->index_toc_file_part_, payload->index_toc_file_);
+    // the stream must be closed before, windows does not allow renaming an open file
+    std::filesystem::rename(payload->index_toc_file_part_.string(), payload->index_toc_file_.string());
   }
 };
 

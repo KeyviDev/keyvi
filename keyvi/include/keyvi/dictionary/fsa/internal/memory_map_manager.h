@@ -218,6 +218,9 @@ class MemoryMapManager final {
       m.flush();
     }
 
+    // unmap before truncating, windows does not allow resizing a file with an open mapping
+    mappings_.clear();
+
     // truncate last file according to the written buffers
     if (number_of_chunks_ > 0) {
       boost::system::error_code error_code;
@@ -228,8 +231,6 @@ class MemoryMapManager final {
         throw memory_map_manager_exception("failed to resize chunk: " + error_code.message());
       }
     }
-
-    mappings_.clear();
   }
 
   size_t GetChunkSize() const { return chunk_size_; }

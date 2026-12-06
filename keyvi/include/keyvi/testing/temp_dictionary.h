@@ -25,8 +25,9 @@
 #ifndef KEYVI_TESTING_TEMP_DICTIONARY_H_
 #define KEYVI_TESTING_TEMP_DICTIONARY_H_
 
-#include <cstdio>
+#include <filesystem>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -80,7 +81,23 @@ class TempDictionary final {
 
   const std::string& GetFileName() const { return file_name_; }
 
-  ~TempDictionary() { std::remove(file_name_.c_str()); }
+  // move only: a copy would delete the file of the original, e.g. on return without copy elision (MSVC debug builds)
+  TempDictionary(const TempDictionary&) = delete;
+  TempDictionary& operator=(const TempDictionary&) = delete;
+  TempDictionary& operator=(TempDictionary&&) = delete;
+
+  TempDictionary(TempDictionary&& other) noexcept
+      : fsa_(std::move(other.fsa_)), file_name_(std::move(other.file_name_)) {
+    other.file_name_.clear();
+  }
+
+  ~TempDictionary() {
+    if (!file_name_.empty()) {
+      // best effort, must not throw in a destructor
+      std::error_code error_code;
+      std::filesystem::remove(file_name_, error_code);
+    }
+  }
 
  private:
   dictionary::fsa::automata_t fsa_;
