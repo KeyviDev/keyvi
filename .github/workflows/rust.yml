@@ -4,6 +4,8 @@ on:
   push:
     branches: [ master, release-* ]
     paths-ignore:
+      - '.github/dependabot.yml'
+      - '.github/workflows/pre-commit*.yml'
       - '.github/workflows/docs.yml'
       - '.github/workflows/keyvi.yml'
       - '.github/workflows/python**.yml'
@@ -13,6 +15,8 @@ on:
   pull_request:
     branches: [master]
     paths-ignore:
+      - '.github/dependabot.yml'
+      - '.github/workflows/pre-commit*.yml'
       - '.github/workflows/docs.yml'
       - '.github/workflows/keyvi.yml'
       - '.github/workflows/python**.yml'
