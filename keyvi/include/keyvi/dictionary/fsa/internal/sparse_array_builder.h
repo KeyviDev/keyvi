@@ -90,12 +90,9 @@ class SparseArrayBuilder<SparseArrayPersistence<uint16_t>, OffsetTypeT, HashCode
     // minimization failed, all predecessors of this state will not be minimized, so stop trying
     unpacked_state->IncrementNoMinimizationCounter();
 
-    // if minimization failed several time in a row while the minimization hash has decent amount of data,
-    // do not push the state to the minimization hash to avoid unnecessary overhead
     const bool add_to_minimization_hash =
         minimize_ && (number_of_states_ + 1 < 1000000 || unpacked_state->GetNoMinimizationCounter() < 8);
 
-    // the bucket is a likely cache miss, load it while searching the slot and writing the state
     if (add_to_minimization_hash) {
       state_hashtable_->Prefetch(unpacked_state->GetHashcode());
     }
@@ -107,7 +104,6 @@ class SparseArrayBuilder<SparseArrayPersistence<uint16_t>, OffsetTypeT, HashCode
     ++number_of_states_;
 
     if (add_to_minimization_hash) {
-      // only calculate the hashcode if it is needed
       state_hashtable_->Add(PackedState<OffsetTypeT, HashCodeTypeT>(
           offset, static_cast<HashCodeTypeT>(unpacked_state->GetHashcode()), unpacked_state->size()));
     }
