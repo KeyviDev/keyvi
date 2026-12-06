@@ -54,43 +54,10 @@ jobs:
       - name: checkout from git
         uses: actions/checkout@v7
 
-      # cache built vcpkg packages, building boost from source takes a long time
-      - name: restore vcpkg binary cache
-        if: runner.os == 'Windows'
-        id: vcpkg-cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ github.workspace }}/vcpkg-binary-cache
-          key: vcpkg-x64-windows-${{ hashFiles('.github/workflows/keyvi.yml') }}
-          # vcpkg only rebuilds packages whose ABI changed, so an older cache is still useful
-          restore-keys: vcpkg-x64-windows-
-      # boost libraries: everything keyvi or the bundled 3rdparty code (msgpack-c) includes directly
+      # vcpkg dependencies, MSVC and cmake setup (vcpkg toolchain, ninja)
       - name: install Windows deps
         if: runner.os == 'Windows'
-        shell: pwsh
-        env:
-          VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/vcpkg-binary-cache
-        run: |
-          New-Item -ItemType Directory -Force -Path $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
-          & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install --triplet x64-windows `
-            boost-program-options boost-iostreams boost-filesystem boost-test boost-process `
-            boost-algorithm boost-container boost-container-hash boost-format boost-heap boost-interprocess `
-            boost-lexical-cast boost-range boost-sort `
-            boost-assert boost-fusion boost-optional boost-predef boost-preprocessor boost-utility boost-variant `
-            zlib snappy zstd
-          # picked up by the cmake configure step, ninja keeps the binaries in build/ like on the other platforms
-          "CMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" >> $env:GITHUB_ENV
-          "CMAKE_GENERATOR=Ninja" >> $env:GITHUB_ENV
-      # save right after installing, a cache action saves only if the whole job succeeds
-      - name: save vcpkg binary cache
-        if: runner.os == 'Windows' && steps.vcpkg-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ github.workspace }}/vcpkg-binary-cache
-          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
-      - name: set up MSVC environment
-        if: runner.os == 'Windows'
-        uses: ilammy/msvc-dev-cmd@v1
+        uses: ./.github/actions/windows-deps
 
       - name: ccache
         uses: hendrikmuhs/ccache-action@v1.2.26
