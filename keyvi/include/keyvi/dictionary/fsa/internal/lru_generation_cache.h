@@ -100,6 +100,12 @@ class LeastRecentlyUsedGenerationsCache final {
     current_generation_->Add(key);
   }
 
+  /**
+   * Prefetch the bucket an entry with the given hashcode gets added to.
+   * @param hashcode the hashcode of the entry
+   */
+  void Prefetch(int64_t hashcode) const { current_generation_->Prefetch(hashcode); }
+
   template <typename EqualityType>
   const EntryT Get(EqualityType& key) {  // NOLINT
     EntryT state = current_generation_->Get(key);

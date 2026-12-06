@@ -72,6 +72,22 @@ inline uint32_t CountTrailingZeros64(uint64_t value) {
 #endif
 }
 
+/**
+ * Hint the CPU to load the cache line of the given address, the data is expected to be written.
+ * A no-op if the compiler provides no prefetch.
+ */
+inline void Prefetch(const void* address) {
+#if defined(__GNUC__) || defined(__clang__)
+  __builtin_prefetch(address, 1);
+#elif defined(_MSC_VER) && defined(_M_X64)
+  _mm_prefetch(static_cast<const char*>(address), _MM_HINT_T0);
+#elif defined(_MSC_VER) && defined(_M_ARM64)
+  __prefetch(address);
+#else
+  (void)address;
+#endif
+}
+
 #ifdef KEYVI_X86_64_SIMD
 enum class SimdLevel : uint8_t { SSE2, AVX2, AVX512BW };
 

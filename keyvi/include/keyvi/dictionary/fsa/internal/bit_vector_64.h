@@ -194,9 +194,10 @@ struct BitVector final {
       if (b != 0) {
         const uint64_t a = GetUnderlyingIntegerAtPosition(byte_position, bit_position);
 
-        if ((a & b) != 0) {
+        const uint64_t intersection = a & b;
+        if (intersection != 0) {
           // shift until it fits
-          return GetMinimumNumberOfShifts(a, b);
+          return GetMinimumNumberOfShifts(a, b, intersection);
         }
       }
 
@@ -225,9 +226,10 @@ struct BitVector final {
       if (b != 0) {
         const uint64_t a = GetUnderlyingIntegerAtPosition(byte_position, bit_position);
 
-        if ((a & b) != 0) {
+        const uint64_t intersection = a & b;
+        if (intersection != 0) {
           // shift until it fits
-          return GetMinimumNumberOfShifts(b, a);
+          return GetMinimumNumberOfShifts(b, a, intersection);
         }
       }
 
@@ -257,13 +259,21 @@ struct BitVector final {
 
   inline int Position(uint64_t number) const { return __builtin_ffsll(number) - 1; }
 
-  inline int GetMinimumNumberOfShifts(uint64_t b, uint64_t a) const {
-    int shifts = 1;
-    a = a >> 1;
-    while ((a & b) != 0) {
-      a = a >> 1;
-      ++shifts;
-    }
+  /**
+   * Minimum number of shifts of a until a and b are disjoint.
+   * @param intersection a & b, must not be 0 (computed by the caller)
+   */
+  inline int GetMinimumNumberOfShifts(uint64_t b, uint64_t a, uint64_t intersection) const {
+    int shifts = 0;
+    do {
+      // lowest colliding requested bit: skip the whole run of occupied slots it hits,
+      // the run length is capped at 63 to keep the shift defined, a longer run takes another iteration
+      const int i = __builtin_ctzll(intersection);
+      const int run_length = __builtin_ctzll(~(a >> i) | (1ULL << 63));
+      a >>= run_length;
+      shifts += run_length;
+      intersection = a & b;
+    } while (intersection != 0);
 
     return shifts;
   }
