@@ -6,6 +6,8 @@ on:
   push:
     branches: [ master ]
     paths-ignore:
+      - '.github/dependabot.yml'
+      - '.github/workflows/pre-commit*.yml'
       - '.github/workflows/docs.yml'
       - '.github/workflows/python-dockerimages-**.yml'
       - '.github/workflows/rust**.yml'
@@ -16,6 +18,8 @@ on:
   pull_request:
     branches: [ master ]
     paths-ignore:
+      - '.github/dependabot.yml'
+      - '.github/workflows/pre-commit*.yml'
       - '.github/workflows/docs.yml'
       - '.github/workflows/python-dockerimages-**.yml'
       - '.github/workflows/rust**.yml'

@@ -7,6 +7,8 @@ on:
   # Triggers the workflow on push or pull request events but only for the master branch
   push:
     paths-ignore:
+      - '.github/dependabot.yml'
+      - '.github/workflows/pre-commit*.yml'
       - '.github/workflows/docs.yml'
       - '.github/workflows/python**.yml'
       - '.github/workflows/rust**.yml'
@@ -18,6 +20,8 @@ on:
   pull_request:
     branches: [ master ]
     paths-ignore:
+      - '.github/dependabot.yml'
+      - '.github/workflows/pre-commit*.yml'
       - '.github/workflows/docs.yml'
       - '.github/workflows/python**.yml'
       - '.github/workflows/rust**.yml'
