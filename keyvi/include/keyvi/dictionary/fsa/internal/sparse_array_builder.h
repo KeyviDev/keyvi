@@ -169,7 +169,7 @@ class SparseArrayBuilder<SparseArrayPersistence<uint16_t>, OffsetTypeT, HashCode
         }
       }
 
-      int shift = taken_positions_in_sparsearray_.IsAvailable(unpacked_state->get_BitVector(), start_position);
+      const size_t shift = taken_positions_in_sparsearray_.IsAvailable(unpacked_state->get_BitVector(), start_position);
 
       if (shift == 0) {
         // check for potential conflict with existing state which could become final if the current state has
@@ -218,9 +218,10 @@ class SparseArrayBuilder<SparseArrayPersistence<uint16_t>, OffsetTypeT, HashCode
         return start_position;
       }
 
-      TRACE("state does not fit in, got shift of %d (statesize %d)", shift, unpacked_state->size());
+      TRACE("state does not fit in, got shift of %zu (statesize %d)", shift, unpacked_state->size());
 
-      start_position += shift;
+      // the shift is at most the width of a bit vector word
+      start_position += static_cast<OffsetTypeT>(shift);
     } while (true);
 
     // not reachable

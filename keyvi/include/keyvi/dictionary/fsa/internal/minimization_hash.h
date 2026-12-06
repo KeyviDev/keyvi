@@ -301,7 +301,7 @@ class MinimizationHash final {
    * Hint the CPU to load the bucket for the given hashcode into the cache, e.g. before adding an entry.
    * @param hashcode the hashcode of a key
    */
-  inline void Prefetch(int64_t hashcode) const { internal::Prefetch(&entries_[GetBucket(hashcode)]); }
+  void Prefetch(int64_t hashcode) const { internal::Prefetch(&entries_[GetBucket(hashcode)]); }
 
  private:
   /**
@@ -310,7 +310,9 @@ class MinimizationHash final {
    * @param hashcode the hashcode, only the lower 31 bits are used
    * @return the bucket, in the range [0, hash_size_)
    */
-  inline size_t GetBucket(int64_t hashcode) const { return static_cast<size_t>(hashcode & 0x7fffffff) % hash_size_; }
+  [[nodiscard]] size_t GetBucket(int64_t hashcode) const {
+    return static_cast<size_t>(static_cast<uint64_t>(hashcode) & 0x7fffffffU) % hash_size_;
+  }
 
   /// magic constants definition of good hash table sizes
   const size_t hash_size_step_table_[23] = {997,       2029,      4079,       8171,       16363,     32749,

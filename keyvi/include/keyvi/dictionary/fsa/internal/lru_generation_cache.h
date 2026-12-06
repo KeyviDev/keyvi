@@ -25,6 +25,7 @@
 #ifndef KEYVI_DICTIONARY_FSA_INTERNAL_LRU_GENERATION_CACHE_H_
 #define KEYVI_DICTIONARY_FSA_INTERNAL_LRU_GENERATION_CACHE_H_
 
+#include <cstdint>
 #include <vector>
 
 #include "keyvi/dictionary/fsa/internal/minimization_hash.h"

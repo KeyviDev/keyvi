@@ -25,6 +25,8 @@
 #ifndef KEYVI_DICTIONARY_FSA_INTERNAL_SLIDING_WINDOW_BIT_VECTOR_POSITION_TRACKER_H_
 #define KEYVI_DICTIONARY_FSA_INTERNAL_SLIDING_WINDOW_BIT_VECTOR_POSITION_TRACKER_H_
 
+#include <cstddef>
+
 /* some constants for the bit vectors used in the sliding window.
  * The window must be large enough for the pointer arithmetics you do in the sparse array builder.
  * All 3 variables must fit to each other
@@ -157,7 +159,7 @@ class SlidingWindowBitArrayPositionTracker final {
   }
 
   template <std::size_t TsizeOther>
-  inline int IsAvailable(const BitVector<TsizeOther>& requested_positions, size_t position) const {
+  size_t IsAvailable(const BitVector<TsizeOther>& requested_positions, size_t position) const {
     // divide by SLIDING_WINDOW_SIZE
     size_t blocker_window = position >> SLIDING_WINDOW_SHIFT;
 
@@ -174,7 +176,7 @@ class SlidingWindowBitArrayPositionTracker final {
       return 0;
     }
 
-    size_t shift = previous_vector_.DisjointAndShiftThis(requested_positions, blocker_offset);
+    const size_t shift = previous_vector_.DisjointAndShiftThis(requested_positions, blocker_offset);
 
     if (shift == 0 && (SLIDING_WINDOW_SIZE - blocker_offset < MAX_TRANSITIONS_OF_A_STATE)) {
       return requested_positions.DisjointAndShiftOther(current_vector_, SLIDING_WINDOW_SIZE - blocker_offset);

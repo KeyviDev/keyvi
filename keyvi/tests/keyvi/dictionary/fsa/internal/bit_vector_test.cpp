@@ -356,12 +356,11 @@ BOOST_AUTO_TEST_CASE(SetVectorAndShiftOther) {
   BOOST_CHECK(origin.Get(43));
 }
 
-#if defined(__GNUC__) || defined(__GNUG__)
 namespace {
 BitVector<64> FromInteger(uint64_t value) {
   BitVector<64> vector;
   for (size_t i = 0; i < 64; ++i) {
-    if ((value >> i) & 1) {
+    if (((value >> i) & 1U) != 0) {
       vector.Set(i);
     }
   }
@@ -369,8 +368,8 @@ BitVector<64> FromInteger(uint64_t value) {
 }
 
 // smallest shift of shifted that makes it disjoint with fixed, 0 if already disjoint
-int ReferenceShifts(uint64_t fixed, uint64_t shifted) {
-  int shifts = 0;
+size_t ReferenceShifts(uint64_t fixed, uint64_t shifted) {
+  size_t shifts = 0;
   while (shifts < 64 && ((shifted >> shifts) & fixed) != 0) {
     ++shifts;
   }
@@ -382,9 +381,9 @@ BOOST_AUTO_TEST_CASE(DisjointAndShiftMinimumShifts) {
   std::vector<std::pair<uint64_t, uint64_t>> cases = {
       {1, 1},
       {~0ULL, 1},
-      {~0ULL, 1ULL << 63},
+      {~0ULL, 1ULL << 63U},
       {~0ULL, ~0ULL},
-      {1ULL << 63, 1ULL << 63},
+      {1ULL << 63U, 1ULL << 63U},
       {0x5555555555555555ULL, 0x5555555555555555ULL},
       {0x5555555555555555ULL, 0xAAAAAAAAAAAAAAAAULL},
       {0x00FF00FF00FF00FFULL, 0x0101010101010101ULL},
@@ -392,11 +391,20 @@ BOOST_AUTO_TEST_CASE(DisjointAndShiftMinimumShifts) {
       {0xFFFFFFFFFFFFFFFEULL, 3},
   };
 
-  std::mt19937_64 random(42);
+  // a fixed seed keeps the test reproducible
+  std::mt19937_64 random(42);  // NOLINT(cert-msc32-c,cert-msc51-cpp)
+  // and-ing random words gives words with 1/2^n of the bits set
+  const auto random_word = [&random](int n) {
+    uint64_t word = random();
+    for (int i = 1; i < n; ++i) {
+      word &= random();
+    }
+    return word;
+  };
   for (int i = 0; i < 20000; ++i) {
     // sparse and dense words
-    const uint64_t a = random() & random() & (i % 2 ? random() : ~0ULL);
-    const uint64_t b = random() & random() & random();
+    const uint64_t a = random_word((i % 2 == 0) ? 2 : 3);
+    const uint64_t b = random_word(3);
     cases.emplace_back(a, b);
     cases.emplace_back(b, a);
   }
@@ -411,7 +419,6 @@ BOOST_AUTO_TEST_CASE(DisjointAndShiftMinimumShifts) {
     BOOST_CHECK_EQUAL(ReferenceShifts(occupied, requested), occupied_vector.DisjointAndShiftOther(requested_vector, 0));
   }
 }
-#endif
 
 BOOST_AUTO_TEST_SUITE_END()
 
