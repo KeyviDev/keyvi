@@ -301,7 +301,7 @@ class MinimizationHash final {
    * Hint the CPU to load the bucket for the given hashcode into the cache, e.g. before adding an entry.
    * @param hashcode the hashcode of a key
    */
-  inline void Prefetch(int64_t hashcode) const { Prefetch(&entries_[GetBucket(hashcode)]); }
+  inline void Prefetch(int64_t hashcode) const { internal::Prefetch(&entries_[GetBucket(hashcode)]); }
 
  private:
   /**
