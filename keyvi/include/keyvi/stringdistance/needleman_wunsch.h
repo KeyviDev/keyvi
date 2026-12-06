@@ -251,7 +251,8 @@ class NeedlemanWunsch final {
           utf8::utf32to8(compare_sequence_.begin() + j - 1, compare_sequence_.begin() + j, back_inserter(utf8_buffer));
           buffer << std::string(utf8_buffer.begin(), utf8_buffer.end());
         } catch (utf8::invalid_code_point& e) {
-          buffer << "�";  // NOLINT
+          // U+FFFD (replacement character) encoded as utf-8
+          buffer << "\xEF\xBF\xBD";
         }
         utf8_buffer.clear();
       } else {
