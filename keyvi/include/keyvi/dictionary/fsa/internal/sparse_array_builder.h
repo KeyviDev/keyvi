@@ -71,7 +71,7 @@ class SparseArrayBuilder<SparseArrayPersistence<uint16_t>, OffsetTypeT, HashCode
   SparseArrayBuilder(const SparseArrayBuilder& that) = delete;
 
   OffsetTypeT PersistState(UnpackedState<SparseArrayPersistence<uint16_t>>* unpacked_state) {
-    if (unpacked_state->GetNoMinimizationCounter() == 0) {
+    if (minimize_ && unpacked_state->GetNoMinimizationCounter() == 0) {
       // try to find a match of two equal states to minimize automata
       const PackedState<OffsetTypeT, HashCodeTypeT> existing = state_hashtable_->Get(*unpacked_state);
       if (!existing.IsEmpty()) {
@@ -89,18 +89,27 @@ class SparseArrayBuilder<SparseArrayPersistence<uint16_t>, OffsetTypeT, HashCode
 
     // minimization failed, all predecessors of this state will not be minimized, so stop trying
     unpacked_state->IncrementNoMinimizationCounter();
+
+    // if minimization failed several time in a row while the minimization hash has decent amount of data,
+    // do not push the state to the minimization hash to avoid unnecessary overhead
+    const bool add_to_minimization_hash =
+        minimize_ && (number_of_states_ + 1 < 1000000 || unpacked_state->GetNoMinimizationCounter() < 8);
+
+    // the bucket is a likely cache miss, load it while searching the slot and writing the state
+    if (add_to_minimization_hash) {
+      state_hashtable_->Prefetch(unpacked_state->GetHashcode());
+    }
+
     OffsetTypeT offset = FindFreeBucket(unpacked_state);
     // TRACE("write at %d", offset);
 
     WriteState(offset, *unpacked_state);
     ++number_of_states_;
-    const PackedState<OffsetTypeT, HashCodeTypeT> packed_state(
-        offset, static_cast<HashCodeTypeT>(unpacked_state->GetHashcode()), unpacked_state->size());
 
-    // if minimization failed several time in a row while the minimization hash has decent amount of data,
-    // do not push the state to the minimization hash to avoid unnecessary overhead
-    if (minimize_ && (number_of_states_ < 1000000 || unpacked_state->GetNoMinimizationCounter() < 8)) {
-      state_hashtable_->Add(packed_state);
+    if (add_to_minimization_hash) {
+      // only calculate the hashcode if it is needed
+      state_hashtable_->Add(PackedState<OffsetTypeT, HashCodeTypeT>(
+          offset, static_cast<HashCodeTypeT>(unpacked_state->GetHashcode()), unpacked_state->size()));
     }
 
     return offset;
@@ -160,7 +169,7 @@ class SparseArrayBuilder<SparseArrayPersistence<uint16_t>, OffsetTypeT, HashCode
         }
       }
 
-      int shift = taken_positions_in_sparsearray_.IsAvailable(unpacked_state->get_BitVector(), start_position);
+      const size_t shift = taken_positions_in_sparsearray_.IsAvailable(unpacked_state->get_BitVector(), start_position);
 
       if (shift == 0) {
         // check for potential conflict with existing state which could become final if the current state has
@@ -209,9 +218,10 @@ class SparseArrayBuilder<SparseArrayPersistence<uint16_t>, OffsetTypeT, HashCode
         return start_position;
       }
 
-      TRACE("state does not fit in, got shift of %d (statesize %d)", shift, unpacked_state->size());
+      TRACE("state does not fit in, got shift of %zu (statesize %d)", shift, unpacked_state->size());
 
-      start_position += shift;
+      // the shift is at most the width of a bit vector word
+      start_position += static_cast<OffsetTypeT>(shift);
     } while (true);
 
     // not reachable

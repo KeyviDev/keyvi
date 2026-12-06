@@ -25,6 +25,7 @@
 #ifndef KEYVI_DICTIONARY_FSA_INTERNAL_LRU_GENERATION_CACHE_H_
 #define KEYVI_DICTIONARY_FSA_INTERNAL_LRU_GENERATION_CACHE_H_
 
+#include <cstdint>
 #include <vector>
 
 #include "keyvi/dictionary/fsa/internal/minimization_hash.h"
@@ -99,6 +100,12 @@ class LeastRecentlyUsedGenerationsCache final {
 
     current_generation_->Add(key);
   }
+
+  /**
+   * Prefetch the bucket an entry with the given hashcode gets added to.
+   * @param hashcode the hashcode of the entry
+   */
+  void Prefetch(int64_t hashcode) const { current_generation_->Prefetch(hashcode); }
 
   template <typename EqualityType>
   const EntryT Get(EqualityType& key) {  // NOLINT
