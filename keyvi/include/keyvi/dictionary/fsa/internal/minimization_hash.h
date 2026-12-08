@@ -26,7 +26,10 @@
 #define KEYVI_DICTIONARY_FSA_INTERNAL_MINIMIZATION_HASH_H_
 
 #include <algorithm>
+#include <cstdint>
 #include <stdexcept>
+
+#include "keyvi/dictionary/fsa/internal/intrinsics.h"
 
 // #define ENABLE_TRACING
 #include "keyvi/dictionary/util/trace.h"
@@ -181,8 +184,7 @@ class MinimizationHash final {
    */
   template <typename EqualityType>
   inline const T Get(EqualityType& key) const {  // NOLINT
-    size_t hash = key.GetHashcode() & 0x7fffffff;
-    size_t bucket = hash % hash_size_;
+    size_t bucket = GetBucket(key.GetHashcode());
 
     T entry = entries_[bucket];
     while (!entry.IsEmpty()) {
@@ -210,8 +212,7 @@ class MinimizationHash final {
    */
   template <typename EqualityType>
   inline const T GetAndMove(EqualityType& key, MinimizationHash<T>* other) {  // NOLINT
-    size_t hash = key.GetHashcode() & 0x7fffffff;
-    size_t bucket = hash % hash_size_;
+    size_t bucket = GetBucket(key.GetHashcode());
     T entry = entries_[bucket];
 
     if (!entry.IsEmpty()) {
@@ -296,7 +297,23 @@ class MinimizationHash final {
 
   size_t GetMemoryUsage() const { return (memory_usage_); }
 
+  /**
+   * Hint the CPU to load the bucket for the given hashcode into the cache, e.g. before adding an entry.
+   * @param hashcode the hashcode of a key
+   */
+  void Prefetch(int64_t hashcode) const { internal::Prefetch(&entries_[GetBucket(hashcode)]); }
+
  private:
+  /**
+   * Map a hashcode to a bucket.
+   *
+   * @param hashcode the hashcode, only the lower 31 bits are used
+   * @return the bucket, in the range [0, hash_size_)
+   */
+  [[nodiscard]] size_t GetBucket(int64_t hashcode) const {
+    return static_cast<size_t>(static_cast<uint64_t>(hashcode) & 0x7fffffffU) % hash_size_;
+  }
+
   /// magic constants definition of good hash table sizes
   const size_t hash_size_step_table_[23] = {997,       2029,      4079,       8171,       16363,     32749,
                                             65519,     131041,    262127,     524269,     1048559,   2097133,
@@ -349,8 +366,7 @@ class MinimizationHash final {
   size_t memory_usage_ = 0;
 
   inline void Insert(const T key) {
-    size_t hash = key.GetHashcode() & 0x7fffffff;
-    size_t bucket = hash % hash_size_;
+    size_t bucket = GetBucket(key.GetHashcode());
 
     if (entries_[bucket].IsEmpty()) {
       entries_[bucket] = key;

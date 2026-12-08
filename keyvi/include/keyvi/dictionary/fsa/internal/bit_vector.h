@@ -27,12 +27,12 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <utility>
 
-#if defined(__GNUC__) || defined(__GNUG__)
-#include "keyvi/dictionary/fsa/internal/bit_vector_64.h"
-#else
+#include "keyvi/dictionary/fsa/internal/intrinsics.h"
 
 namespace keyvi {
 namespace dictionary {
@@ -48,9 +48,9 @@ template <std::size_t Tsize>
 struct BitVector final {
  public:
   template <std::size_t TsizeOther>
-  friend class BitVector;
+  friend struct BitVector;
 
-  BitVector() { Clear(); }
+  BitVector() : bits_() { Clear(); }
 
   /**
    * Move Assignment operator.
@@ -68,7 +68,7 @@ struct BitVector final {
    * Sets a bit in the bitvector.
    * @param bit the bit to set.
    */
-  inline void Set(const size_t bit) { bits_[bit >> 5] |= static_cast<uint32_t>(1) << (bit & 31); }
+  void Set(const size_t bit) { bits_[bit >> 6U] |= static_cast<uint64_t>(1) << (bit & 63U); }
 
   /**
    * Sets all bits of the given bitvector
@@ -77,21 +77,21 @@ struct BitVector final {
    */
   template <std::size_t TsizeOther>
   inline void SetVector(const BitVector<TsizeOther>& other, const size_t start_bit) {
-    const size_t byte_position = start_bit >> 5;
-    const size_t bit_position = start_bit & 31;
+    const size_t byte_position = start_bit >> 6U;
+    const size_t bit_position = start_bit & 63U;
     const size_t write_length = std::min(bits_.size() - byte_position, other.bits_.size());
 
     if (bit_position == 0) {
-      for (size_t i = 0; i < write_length; i++) {
+      for (size_t i = 0; i < write_length; ++i) {
         bits_[byte_position + i] |= other.bits_[i];
       }
     } else {
-      bits_[byte_position] |= (static_cast<uint32_t>(other.bits_[0]) << bit_position);
-      for (size_t i = 1; i < write_length; i++) {
-        bits_[byte_position + i] |= ((other.bits_[i] << bit_position) | (other.bits_[i - 1] >> (32 - bit_position)));
+      bits_[byte_position] |= (static_cast<uint64_t>(other.bits_[0]) << bit_position);
+      for (size_t i = 1; i < write_length; ++i) {
+        bits_[byte_position + i] |= ((other.bits_[i] << bit_position) | (other.bits_[i - 1] >> (64 - bit_position)));
       }
       if (byte_position + write_length < bits_.size()) {
-        bits_[byte_position + write_length] |= (other.bits_[write_length - 1] >> (32 - bit_position));
+        bits_[byte_position + write_length] |= (other.bits_[write_length - 1] >> (64 - bit_position));
       }
     }
   }
@@ -103,12 +103,12 @@ struct BitVector final {
    */
   template <std::size_t TsizeOther>
   inline void SetVectorAndShiftOther(const BitVector<TsizeOther>& other, const size_t start_bit_other = 0) {
-    const size_t byte_position_other = start_bit_other >> 5;
-    const size_t bit_position_other = start_bit_other & 31;
+    const size_t byte_position_other = start_bit_other >> 6U;
+    const size_t bit_position_other = start_bit_other & 63U;
 
-    size_t write_length = std::min(bits_.size(), other.bits_.size()) - byte_position_other;
+    const size_t write_length = std::min(bits_.size(), other.bits_.size()) - byte_position_other;
 
-    for (size_t i = 0; i < write_length; i++) {
+    for (size_t i = 0; i < write_length; ++i) {
       bits_[i] |= other.GetUnderlyingIntegerAtPosition(byte_position_other + i, bit_position_other);
     }
   }
@@ -117,33 +117,36 @@ struct BitVector final {
    * Erase a bit, set it to 0.
    * @param bit the bit to erase.
    */
-  inline void Erase(const size_t bit) { bits_[bit >> 5] &= static_cast<uint32_t>(~(1 << (bit & 31))); }
+  void Erase(const size_t bit) { bits_[bit >> 6U] &= static_cast<uint64_t>(~(1ULL << (bit & 63U))); }
 
   /** Gets the state of the given bit
    *
    * @param bit the bit
    * @return True if set, false otherwise.
    */
-  inline bool Get(const size_t bit) const { return (bits_[bit >> 5] & (1 << (bit & 31))) != 0; }
+  [[nodiscard]] bool Get(const size_t bit) const {
+    return (bits_[bit >> 6U] & (static_cast<uint64_t>(1) << (bit & 63U))) != 0;
+  }
 
   /**
    * Get the next non set bit in the bitvector starting from the given position.
    * @param start_bit the bit to start searching from
    * @return the next unset bit.
    */
-  inline int GetNextNonSetBit(size_t start_bit) const {
-    size_t byte_position = start_bit >> 5;
-    const size_t bit_position = start_bit & 31;
+  [[nodiscard]] size_t GetNextNonSetBit(size_t start_bit) const {
+    size_t byte_position = start_bit >> 6U;
+    const size_t bit_position = start_bit & 63U;
 
-    uint32_t a = GetUnderlyingIntegerAtPosition(byte_position, bit_position);
+    uint64_t word = GetUnderlyingIntegerAtPosition(byte_position, bit_position);
 
-    while (a == std::numeric_limits<uint32_t>::max()) {
+    while (word == std::numeric_limits<uint64_t>::max()) {
       ++byte_position;
-      start_bit += 32;
-      a = GetUnderlyingIntegerAtPosition(byte_position, bit_position);
+      start_bit += 64;
+      word = GetUnderlyingIntegerAtPosition(byte_position, bit_position);
     }
 
-    return Position(~a) + start_bit;
+    // word has at least one unset bit, so ~word is not 0
+    return CountTrailingZeros64(~word) + start_bit;
   }
 
   /**
@@ -154,16 +157,16 @@ struct BitVector final {
    */
   template <std::size_t TsizeOther>
   inline bool Disjoint(const BitVector<TsizeOther>& other, const size_t start_bit) const {
-    size_t byte_position = start_bit >> 5;
+    size_t byte_position = start_bit >> 6U;
     const size_t length_to_check = std::min(other.bits_.size(), bits_.size() - byte_position);
-    const size_t bit_position = start_bit & 31;
+    const size_t bit_position = start_bit & 63U;
 
     for (size_t i = 0; i < length_to_check; ++i) {
-      uint32_t b = other.bits_[i];
-      if (b != 0) {
-        uint32_t a = GetUnderlyingIntegerAtPosition(byte_position, bit_position);
+      const uint64_t other_word = other.bits_[i];
+      if (other_word != 0) {
+        const uint64_t this_word = GetUnderlyingIntegerAtPosition(byte_position, bit_position);
 
-        if ((a & b) != 0) {
+        if ((this_word & other_word) != 0) {
           // shift until it fits
           return false;
         }
@@ -184,19 +187,20 @@ struct BitVector final {
    * @remarks This method is a performance critical.
    */
   template <std::size_t TsizeOther>
-  inline int DisjointAndShiftOther(const BitVector<TsizeOther>& other, const size_t start_bit) const {
-    size_t byte_position = start_bit >> 5;
+  size_t DisjointAndShiftOther(const BitVector<TsizeOther>& other, const size_t start_bit) const {
+    size_t byte_position = start_bit >> 6U;
     const size_t length_to_check = std::min(other.bits_.size(), bits_.size() - byte_position);
-    const size_t bit_position = start_bit & 31;
+    const size_t bit_position = start_bit & 63U;
 
     for (size_t i = 0; i < length_to_check; ++i) {
-      uint32_t b = other.bits_[i];
-      if (b != 0) {
-        uint32_t a = GetUnderlyingIntegerAtPosition(byte_position, bit_position);
+      const uint64_t other_word = other.bits_[i];
+      if (other_word != 0) {
+        const uint64_t this_word = GetUnderlyingIntegerAtPosition(byte_position, bit_position);
 
-        if ((a & b) != 0) {
+        const uint64_t intersection = this_word & other_word;
+        if (intersection != 0) {
           // shift until it fits
-          return GetMinimumNumberOfShifts(a, b);
+          return GetMinimumNumberOfShifts(this_word, other_word, intersection);
         }
       }
 
@@ -215,19 +219,20 @@ struct BitVector final {
    * @remark This method is a performance hotspot.
    */
   template <std::size_t TsizeOther>
-  inline int DisjointAndShiftThis(const BitVector<TsizeOther>& other, const size_t start_bit) const {
-    size_t byte_position = start_bit >> 5;
+  size_t DisjointAndShiftThis(const BitVector<TsizeOther>& other, const size_t start_bit) const {
+    size_t byte_position = start_bit >> 6U;
     const size_t length_to_check = std::min(other.bits_.size(), bits_.size() - byte_position);
-    const size_t bit_position = start_bit & 31;
+    const size_t bit_position = start_bit & 63U;
 
     for (size_t i = 0; i < length_to_check; ++i) {
-      uint32_t b = other.bits_[i];
-      if (b != 0) {
-        uint32_t a = GetUnderlyingIntegerAtPosition(byte_position, bit_position);
+      const uint64_t other_word = other.bits_[i];
+      if (other_word != 0) {
+        const uint64_t this_word = GetUnderlyingIntegerAtPosition(byte_position, bit_position);
 
-        if ((a & b) != 0) {
+        const uint64_t intersection = this_word & other_word;
+        if (intersection != 0) {
           // shift until it fits
-          return GetMinimumNumberOfShifts(b, a);
+          return GetMinimumNumberOfShifts(other_word, this_word, intersection);
         }
       }
 
@@ -252,41 +257,37 @@ struct BitVector final {
  private:
 #endif
   /// internal data
-  std::array<uint32_t, (Tsize >> 5) + 1> bits_;
+  std::array<uint64_t, (Tsize >> 6U) + 1> bits_;
   const size_t size_ = Tsize;
 
-// gcc and clang
-#if defined(__GNUC__) || defined(__GNUG__)
-  inline int Position(uint32_t number) const { return __builtin_ffs(number) - 1; }
-#else
-  const int k_de_Bruijn_positions[32] = {0,  1,  28, 2,  29, 14, 24, 3, 30, 22, 20, 15, 25, 17, 4,  8,
-                                         31, 27, 13, 23, 21, 19, 16, 7, 26, 12, 18, 6,  11, 5,  10, 9};
-
-  inline int Position(uint32_t number) const {
-    const uint32_t res = (static_cast<uint32_t>((number & -number) * 0x077CB531U)) >> 27;
-
-    return k_de_Bruijn_positions[res];
-  }
-#endif
-
-  inline int GetMinimumNumberOfShifts(uint32_t b, uint32_t a) const {
-    int shifts = 1;
-    a = a >> 1;
-    while ((a & b) != 0) {
-      a = a >> 1;
-      ++shifts;
+  /**
+   * Minimum number of shifts of shifted until fixed and shifted are disjoint.
+   * @param fixed the bits that stay in place
+   * @param shifted the bits that get shifted
+   * @param intersection fixed & shifted (computed by the caller)
+   */
+  [[nodiscard]] size_t GetMinimumNumberOfShifts(uint64_t fixed, uint64_t shifted, uint64_t intersection) const {
+    size_t shifts = 0;
+    while (intersection != 0) {
+      // lowest colliding bit: skip the whole run of set bits of shifted it hits,
+      // the run length is capped at 63 to keep the shift defined, a longer run takes another iteration
+      const uint32_t lowest_conflict = CountTrailingZeros64(intersection);
+      const uint32_t run_length = CountTrailingZeros64(~(shifted >> lowest_conflict) | (1ULL << 63U));
+      shifted >>= run_length;
+      shifts += run_length;
+      intersection = shifted & fixed;
     }
 
     return shifts;
   }
 
-  inline uint32_t GetUnderlyingIntegerAtPosition(const size_t byte_position, const size_t bit_position) const {
+  [[nodiscard]] uint64_t GetUnderlyingIntegerAtPosition(const size_t byte_position, const size_t bit_position) const {
     if (bit_position == 0) {
       return bits_[byte_position];
     }
 
     if (byte_position + 1 < bits_.size()) {
-      return (bits_[byte_position] >> bit_position) | (bits_[byte_position + 1] << (32 - bit_position));
+      return (bits_[byte_position] >> bit_position) | (bits_[byte_position + 1] << (64 - bit_position));
     }
 
     return bits_[byte_position] >> bit_position;
@@ -297,5 +298,5 @@ struct BitVector final {
 } /* namespace fsa */
 } /* namespace dictionary */
 } /* namespace keyvi */
-#endif
+
 #endif  // KEYVI_DICTIONARY_FSA_INTERNAL_BIT_VECTOR_H_

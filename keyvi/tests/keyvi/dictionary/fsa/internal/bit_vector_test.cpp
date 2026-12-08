@@ -25,6 +25,10 @@
 
 #define BITVECTOR_UNIT_TEST
 
+#include <cstdint>
+#include <random>
+#include <vector>
+
 #include <boost/test/unit_test.hpp>
 
 #include "keyvi/dictionary/fsa/internal/bit_vector.h"
@@ -350,6 +354,70 @@ BOOST_AUTO_TEST_CASE(SetVectorAndShiftOther) {
   BOOST_CHECK(origin.Get(31));
   BOOST_CHECK(origin.Get(32));
   BOOST_CHECK(origin.Get(43));
+}
+
+namespace {
+BitVector<64> FromInteger(uint64_t value) {
+  BitVector<64> vector;
+  for (size_t i = 0; i < 64; ++i) {
+    if (((value >> i) & 1U) != 0) {
+      vector.Set(i);
+    }
+  }
+  return vector;
+}
+
+// smallest shift of shifted that makes it disjoint with fixed, 0 if already disjoint
+size_t ReferenceShifts(uint64_t fixed, uint64_t shifted) {
+  size_t shifts = 0;
+  while (shifts < 64 && ((shifted >> shifts) & fixed) != 0) {
+    ++shifts;
+  }
+  return shifts;
+}
+}  // namespace
+
+BOOST_AUTO_TEST_CASE(DisjointAndShiftMinimumShifts) {
+  std::vector<std::pair<uint64_t, uint64_t>> cases = {
+      {1, 1},
+      {~0ULL, 1},
+      {~0ULL, 1ULL << 63U},
+      {~0ULL, ~0ULL},
+      {1ULL << 63U, 1ULL << 63U},
+      {0x5555555555555555ULL, 0x5555555555555555ULL},
+      {0x5555555555555555ULL, 0xAAAAAAAAAAAAAAAAULL},
+      {0x00FF00FF00FF00FFULL, 0x0101010101010101ULL},
+      {0x7FFFFFFFFFFFFFFFULL, 1},
+      {0xFFFFFFFFFFFFFFFEULL, 3},
+  };
+
+  // a fixed seed keeps the test reproducible
+  std::mt19937_64 random(42);  // NOLINT(cert-msc32-c,cert-msc51-cpp)
+  // and-ing random words gives words with 1/2^n of the bits set
+  const auto random_word = [&random](int n) {
+    uint64_t word = random();
+    for (int i = 1; i < n; ++i) {
+      word &= random();
+    }
+    return word;
+  };
+  for (int i = 0; i < 20000; ++i) {
+    // sparse and dense words
+    const uint64_t a = random_word((i % 2 == 0) ? 2 : 3);
+    const uint64_t b = random_word(3);
+    cases.emplace_back(a, b);
+    cases.emplace_back(b, a);
+  }
+
+  for (const auto& [occupied, requested] : cases) {
+    const BitVector<64> occupied_vector = FromInteger(occupied);
+    const BitVector<64> requested_vector = FromInteger(requested);
+
+    // shifts this (occupied) until it is disjoint with other (requested)
+    BOOST_CHECK_EQUAL(ReferenceShifts(requested, occupied), occupied_vector.DisjointAndShiftThis(requested_vector, 0));
+    // shifts other (requested) until it is disjoint with this (occupied)
+    BOOST_CHECK_EQUAL(ReferenceShifts(occupied, requested), occupied_vector.DisjointAndShiftOther(requested_vector, 0));
+  }
 }
 
 BOOST_AUTO_TEST_SUITE_END()
