@@ -28,6 +28,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <stdexcept>
+#include <utility>
+#include <vector>
 
 #include "keyvi/dictionary/fsa/internal/intrinsics.h"
 
@@ -74,16 +76,6 @@ class MinimizationHash final {
     overflow_limit_ = overflow_limit;
     max_cookie_size_ = T::GetMaxCookieSize();
     Clear();
-  }
-
-  ~MinimizationHash() {
-    if (entries_) {
-      delete[] entries_;
-    }
-
-    if (overflow_entries_) {
-      delete[] overflow_entries_;
-    }
   }
 
   MemoryLimitConfiguration FindMemoryLimitConfigurationForLRUCache(const size_t memory_limit, const size_t min,
@@ -145,23 +137,20 @@ class MinimizationHash final {
    * Remove all entries from the hash table
    */
   void Clear() {
+    const size_t hash_size = hash_size_step_table_[original_hash_size_step_];
+    const size_t overflow_entries_size = std::min(hash_size >> 2U, max_cookie_size_);
+
+    // free the old tables first to not increase the peak memory usage, if an allocation fails the hash table can only
+    // be destructed
+    entries_ = std::vector<T>();
+    overflow_entries_ = std::vector<T>();
+    entries_ = std::vector<T>(hash_size);
+    overflow_entries_ = std::vector<T>(overflow_entries_size);
+
     hash_size_step_ = original_hash_size_step_;
-    hash_size_ = hash_size_step_table_[hash_size_step_];
+    hash_size_ = hash_size;
     rehash_limit_ = static_cast<int>(hash_size_ * load_factor_);
-
-    if (entries_) {
-      delete[] entries_;
-    }
-
-    entries_ = new T[hash_size_];
-
-    if (overflow_entries_) {
-      delete[] overflow_entries_;
-    }
-
-    overflow_entries_size_ = std::min(hash_size_ >> 2, max_cookie_size_);
-    overflow_entries_ = new T[overflow_entries_size_];
-
+    overflow_entries_size_ = overflow_entries_size;
     memory_usage_ = (hash_size_ + overflow_entries_size_) * sizeof(T);
     Reset();
   }
@@ -170,7 +159,7 @@ class MinimizationHash final {
    * Removes all entries from the hashtable without recreating the table.
    */
   void Reset() {
-    std::fill_n(entries_, hash_size_, T());
+    std::fill(entries_.begin(), entries_.end(), T());
     count_ = 0;
     overflow_count_ = 1;
   }
@@ -344,10 +333,10 @@ class MinimizationHash final {
   size_t rehash_limit_ = 0;
 
   /// the actual data storage
-  T* entries_ = 0;
+  std::vector<T> entries_;
 
   /// overflow data storage for colliding entries
-  T* overflow_entries_ = 0;
+  std::vector<T> overflow_entries_;
 
   /// number of items in the data
   size_t count_ = 0;
@@ -407,48 +396,43 @@ class MinimizationHash final {
    * Enlarge the hash table: make larger and re-hash
    */
   inline void GrowAndRehash() {
-    hash_size_step_++;
-
     TRACE("Re-size hash table(type: %s): size: %zd, overflow size: %zd entries:%zd, collisions: %zd", typeid(T).name(),
           hash_size_, overflow_entries_size_, count_, overflow_count_);
 
-    size_t oldHashSize = hash_size_;
+    // allocate before changing any member, if an allocation fails the hash table stays unchanged
+    const size_t hash_size = hash_size_step_table_[hash_size_step_ + 1];
+    const size_t overflow_entries_size = std::min(hash_size >> 2U, max_cookie_size_);
+    std::vector<T> new_entries(hash_size);
+    std::vector<T> new_overflow_entries(overflow_entries_size);
 
-    hash_size_ = hash_size_step_table_[hash_size_step_];
+    const std::vector<T> old_entries = std::exchange(entries_, std::move(new_entries));
+    const std::vector<T> old_overflow_entries = std::exchange(overflow_entries_, std::move(new_overflow_entries));
+    const size_t old_overflow_count = overflow_count_;
+
+    ++hash_size_step_;
+    hash_size_ = hash_size;
     rehash_limit_ = static_cast<int>(hash_size_ * load_factor_);
-
-    T* old_entries = entries_;
-    entries_ = new T[hash_size_];
-
-    T* old_overflow_entries = overflow_entries_;
-    overflow_entries_size_ = std::min(hash_size_ >> 2, max_cookie_size_);
-    overflow_entries_ = new T[overflow_entries_size_];
-
-    size_t old_overflow_count = overflow_count_;
+    overflow_entries_size_ = overflow_entries_size;
     overflow_count_ = 1;
 
     memory_usage_ = (hash_size_ + overflow_entries_size_) * sizeof(T);
 
-    for (size_t i = 0; i < oldHashSize; ++i) {
-      T e = old_entries[i];
-      if (!e.IsEmpty()) {
+    for (T entry : old_entries) {
+      if (!entry.IsEmpty()) {
         // clear PrivateUse
-        e.SetCookie(0);
-        Insert(e);
+        entry.SetCookie(0);
+        Insert(entry);
       }
     }
 
     // overflowEntries[0] does not exist, therefore starting with 1
     for (size_t i = 1; i < old_overflow_count; ++i) {
-      T e = old_overflow_entries[i];
+      T entry = old_overflow_entries[i];
 
       // clear PrivateUse
-      e.SetCookie(0);
-      Insert(e);
+      entry.SetCookie(0);
+      Insert(entry);
     }
-
-    delete[] old_entries;
-    delete[] old_overflow_entries;
   }
 };
 } /* namespace internal */
