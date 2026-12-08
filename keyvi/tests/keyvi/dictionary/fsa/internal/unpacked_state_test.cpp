@@ -23,11 +23,14 @@
  *      Author: hendrik
  */
 
+#include <limits>
+
 #include <boost/filesystem.hpp>
 #include <boost/test/unit_test.hpp>
 
 #include "keyvi/dictionary/fsa/internal/sparse_array_persistence.h"
 #include "keyvi/dictionary/fsa/internal/unpacked_state.h"
+#include "keyvi/util/hash.h"
 
 namespace keyvi {
 namespace dictionary {
@@ -100,6 +103,54 @@ BOOST_AUTO_TEST_CASE(hash_with_weights) {
 
   // u2 and u3 should have equal hashcodes although the weights are different
   BOOST_CHECK_EQUAL(u2.GetHashcode(), u3.GetHashcode());
+}
+
+BOOST_AUTO_TEST_CASE(hash_of_transitions) {
+  SparseArrayPersistence<> p(2048, boost::filesystem::temp_directory_path());
+  UnpackedState<SparseArrayPersistence<>> u1(&p);
+  u1.Add(65, 100);
+  u1.Add(66, 101);
+
+  UnpackedState<SparseArrayPersistence<>> u2(&p);
+  u2.Add(65, 100);
+  u2.Add(66, 101);
+
+  // different target
+  UnpackedState<SparseArrayPersistence<>> u3(&p);
+  u3.Add(65, 100);
+  u3.Add(66, 102);
+
+  // different label
+  UnpackedState<SparseArrayPersistence<>> u4(&p);
+  u4.Add(65, 100);
+  u4.Add(67, 101);
+
+  // additional transition
+  UnpackedState<SparseArrayPersistence<>> u5(&p);
+  u5.Add(65, 100);
+  u5.Add(66, 101);
+  u5.Add(67, 0);
+
+  BOOST_CHECK_EQUAL(u1.GetHashcode(), u2.GetHashcode());
+  BOOST_CHECK(u1.GetHashcode() != u3.GetHashcode());
+  BOOST_CHECK(u1.GetHashcode() != u4.GetHashcode());
+  BOOST_CHECK(u1.GetHashcode() != u5.GetHashcode());
+
+  // large target values must work, too
+  UnpackedState<SparseArrayPersistence<>> u6(&p);
+  u6.Add(65, std::numeric_limits<uint64_t>::max());
+  UnpackedState<SparseArrayPersistence<>> u7(&p);
+  u7.Add(65, std::numeric_limits<uint64_t>::max() - 1);
+  BOOST_CHECK(u6.GetHashcode() != u7.GetHashcode());
+
+  // a target that zeroes an operand of the multiplication must not erase the previous transitions
+  UnpackedState<SparseArrayPersistence<>> u8(&p);
+  u8.Add(64, 1);
+  u8.Add(65, keyvi::util::hash_constants::kSecret1);
+  UnpackedState<SparseArrayPersistence<>> u9(&p);
+  u9.Add(64, 2);
+  u9.Add(65, keyvi::util::hash_constants::kSecret1);
+  BOOST_CHECK(u8.GetHashcode() != u9.GetHashcode());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -29,6 +29,7 @@
 #include <functional>
 #include <limits>
 
+#include "keyvi/util/hash.h"
 #include "keyvi/util/vint.h"
 
 // #define ENABLE_TRACING
@@ -80,17 +81,11 @@ template <class PersistenceT, class HashCodeTypeT = int32_t>
 struct RawPointerForCompare final {
  public:
   RawPointerForCompare(const char* value, size_t value_size, PersistenceT* persistence)
-      : value_(value), value_size_(value_size), persistence_(persistence) {
-    // calculate a hashcode
-    HashCodeTypeT h = 31;
-
-    for (size_t i = 0; i < value_size_; ++i) {
-      h = (h * 54059) ^ (value[i] * 76963);
-    }
-
-    TRACE("hashcode %d", h);
-
-    hashcode_ = h;
+      : value_(value),
+        value_size_(value_size),
+        persistence_(persistence),
+        hashcode_(static_cast<HashCodeTypeT>(keyvi::util::HashBytes(value, value_size))) {
+    TRACE("hashcode %lld", static_cast<long long>(hashcode_));  // NOLINT(runtime/int)
   }
 
   HashCodeTypeT GetHashcode() const { return hashcode_; }
@@ -150,17 +145,11 @@ template <class PersistenceT, class HashCodeTypeT = int32_t>
 struct RawPointerForCompareString final {
  public:
   RawPointerForCompareString(const char* value, size_t value_size, PersistenceT* persistence)
-      : value_(value), value_size_(value_size), persistence_(persistence) {
-    // calculate a hashcode
-    HashCodeTypeT h = 31;
-
-    for (size_t i = 0; i < value_size_; ++i) {
-      h = (h * 54059) ^ (value[i] * 76963);
-    }
-
-    TRACE("hashcode %d", h);
-
-    hashcode_ = h;
+      : value_(value),
+        value_size_(value_size),
+        persistence_(persistence),
+        hashcode_(static_cast<HashCodeTypeT>(keyvi::util::HashBytes(value, value_size))) {
+    TRACE("hashcode %lld", static_cast<long long>(hashcode_));  // NOLINT(runtime/int)
   }
 
   HashCodeTypeT GetHashcode() const { return hashcode_; }

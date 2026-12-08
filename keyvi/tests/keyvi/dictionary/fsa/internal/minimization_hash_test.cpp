@@ -16,6 +16,7 @@
 // limitations under the License.
 //
 
+#include <array>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -25,6 +26,7 @@
 
 #include "keyvi/dictionary/fsa/internal/minimization_hash.h"
 #include "keyvi/dictionary/fsa/internal/packed_state.h"
+#include "keyvi/util/hash.h"
 
 namespace keyvi {
 namespace dictionary {
@@ -51,6 +53,41 @@ BOOST_AUTO_TEST_CASE(insert) {
   BOOST_CHECK(hash->Get(p4) == p4);
 
   delete hash;
+}
+
+BOOST_AUTO_TEST_CASE(extreme_hashcodes) {
+  // the bucket must stay in range for all hashcodes, including negative ones
+  MinimizationHash<PackedState<>> hash;
+  const std::array<int32_t, 5> hashcodes = {0, 1, -1, std::numeric_limits<int32_t>::max(),
+                                            std::numeric_limits<int32_t>::min()};
+  uint32_t offset = 10;
+  for (const int32_t hashcode : hashcodes) {
+    hash.Add(PackedState<>(offset++, hashcode, 2));
+  }
+
+  offset = 10;
+  for (const int32_t hashcode : hashcodes) {
+    const PackedState<> p(offset++, hashcode, 2);
+    BOOST_CHECK(hash.Get(p) == p);
+  }
+}
+
+BOOST_AUTO_TEST_CASE(many_entries_with_rehashing) {
+  // grow the table through several sizes, all entries must survive the rehashing
+  const auto hashcode = [](uint32_t i) {
+    const std::string key = std::to_string(i);
+    return static_cast<int32_t>(keyvi::util::HashBytes(key.data(), key.size()));
+  };
+
+  MinimizationHash<PackedState<>> hash;
+  for (uint32_t i = 1; i <= 20000; ++i) {
+    hash.Add(PackedState<>(i, hashcode(i), 2));
+  }
+
+  for (uint32_t i = 1; i <= 20000; ++i) {
+    const PackedState<> p(i, hashcode(i), 2);
+    BOOST_CHECK_MESSAGE(hash.Get(p) == p, "entry " << i);
+  }
 }
 
 BOOST_AUTO_TEST_CASE(reset) {

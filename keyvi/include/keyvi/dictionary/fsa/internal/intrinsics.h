@@ -88,6 +88,37 @@ inline void Prefetch(const void* address) {
 #endif
 }
 
+/**
+ * Multiply 2 64-bit values to a 128-bit product.
+ * @param high receives the high 64 bits of the product
+ * @return the low 64 bits of the product
+ */
+inline uint64_t Multiply64To128(uint64_t lhs, uint64_t rhs, uint64_t* high) {
+#ifdef __SIZEOF_INT128__
+  const __uint128_t product = static_cast<__uint128_t>(lhs) * rhs;
+  *high = static_cast<uint64_t>(product >> 64U);
+  return static_cast<uint64_t>(product);
+#elif defined(_MSC_VER) && defined(_M_X64)
+  return _umul128(lhs, rhs, high);
+#elif defined(_MSC_VER) && defined(_M_ARM64)
+  *high = __umulh(lhs, rhs);
+  return lhs * rhs;
+#else
+  // portable fallback, compute the high half from 32-bit partial products
+  const uint64_t lhs_low = lhs & 0xffffffffULL;
+  const uint64_t lhs_high = lhs >> 32U;
+  const uint64_t rhs_low = rhs & 0xffffffffULL;
+  const uint64_t rhs_high = rhs >> 32U;
+  const uint64_t low_low = lhs_low * rhs_low;
+  const uint64_t high_low = lhs_high * rhs_low;
+  const uint64_t low_high = lhs_low * rhs_high;
+  const uint64_t high_high = lhs_high * rhs_high;
+  const uint64_t cross = (low_low >> 32U) + (high_low & 0xffffffffULL) + low_high;
+  *high = high_high + (high_low >> 32U) + (cross >> 32U);
+  return lhs * rhs;
+#endif
+}
+
 #ifdef KEYVI_X86_64_SIMD
 enum class SimdLevel : uint8_t { SSE2, AVX2, AVX512BW };
 

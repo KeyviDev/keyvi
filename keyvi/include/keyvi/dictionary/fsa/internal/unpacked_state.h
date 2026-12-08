@@ -31,6 +31,7 @@
 #include "keyvi/dictionary/fsa/internal/constants.h"
 #include "keyvi/dictionary/fsa/internal/packed_state.h"
 #include "keyvi/dictionary/fsa/internal/sparse_array_persistence.h"
+#include "keyvi/util/hash.h"
 #include "keyvi/util/vint.h"
 
 // #define ENABLE_TRACING
@@ -152,52 +153,13 @@ class UnpackedState final {
 
   inline int64_t GetHashcode() {
     if (hashcode_ == -1) {
-      int64_t b;
-      int64_t a = b = 0x9e3779b9;
-      int64_t c = weight_ > 0 ? 1 : 0;
-      int sz = used_;
-      for (int i = 0; i < sz; ++i) {
-        Transition t = outgoing_[i];
-        a += t.label;
-        b += t.value;
-        if (i < sz - 1) {
-          ++i;
-          t = outgoing_[i];
-          a += t.label << 16;
-          b += t.value << 16;
-        }
-
-        // good old Bob Jenkins Hash
-        a -= b;
-        a -= c;
-        a ^= c >> 13;
-        b -= c;
-        b -= a;
-        b ^= a << 8;
-        c -= a;
-        c -= b;
-        c ^= b >> 13;
-        a -= b;
-        a -= c;
-        a ^= c >> 12;
-        b -= c;
-        b -= a;
-        b ^= a << 16;
-        c -= a;
-        c -= b;
-        c ^= b >> 5;
-        a -= b;
-        a -= c;
-        a ^= c >> 3;
-        b -= c;
-        b -= a;
-        b ^= a << 10;
-        c -= a;
-        c -= b;
-        c ^= b >> 15;
+      // only hash whether the state has a weight, operator== does not compare the weight value itself
+      uint64_t hash = keyvi::util::HashSeed(static_cast<uint64_t>(used_) ^ (static_cast<uint64_t>(weight_ > 0) << 32U));
+      for (int i = 0; i < used_; ++i) {
+        hash = keyvi::util::HashCombine(hash, static_cast<uint64_t>(outgoing_[i].label), outgoing_[i].value);
       }
 
-      hashcode_ = c;
+      hashcode_ = static_cast<int64_t>(keyvi::util::HashFinalize(hash));
     }
 
     return hashcode_;
