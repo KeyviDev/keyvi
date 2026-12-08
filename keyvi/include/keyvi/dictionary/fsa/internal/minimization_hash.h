@@ -249,9 +249,6 @@ class MinimizationHash final {
 
         while (!entry.IsEmpty()) {
           if (key == entry) {
-            // disconnect entry
-            overflow_entries_[overflow_bucket].SetCookie(entry.GetCookie());
-
             entry.SetCookie(0);
             other->Add(entry);
 
@@ -305,13 +302,18 @@ class MinimizationHash final {
 
  private:
   /**
-   * Map a hashcode to a bucket.
+   * Map a hashcode to a bucket using multiply-shift (fastrange) instead of a modulo.
    *
-   * @param hashcode the hashcode, only the lower 31 bits are used
+   * fastrange uses the high bits of the hashcode, the multiplication with an odd constant moves entropy of weak
+   * hash functions into the high bits.
+   *
+   * @param hashcode the hashcode, only the lower 32 bits are used
    * @return the bucket, in the range [0, hash_size_)
    */
   [[nodiscard]] size_t GetBucket(int64_t hashcode) const {
-    return static_cast<size_t>(static_cast<uint64_t>(hashcode) & 0x7fffffffU) % hash_size_;
+    // all hash sizes are smaller than 2^32, so the result is always smaller than hash_size_
+    const uint32_t mixed = static_cast<uint32_t>(hashcode) * 0x9E3779B1U;
+    return static_cast<size_t>((static_cast<uint64_t>(mixed) * hash_size_) >> 32U);
   }
 
   /// magic constants definition of good hash table sizes
