@@ -49,12 +49,6 @@ struct WeightedTransition {
   unsigned char label;
 };
 
-static bool WeightedTransitionCompare(const WeightedTransition& a, const WeightedTransition& b) {
-  TRACE("compare %d %d", a.weight, b.weight);
-
-  return a.weight > b.weight;
-}
-
 template <>
 struct TraversalPayload<WeightedTransition> {
   size_t current_depth;
@@ -98,8 +92,8 @@ inline void TraversalState<WeightedTransition>::PostProcess(TraversalPayload<Wei
 
   // sort by weight, stable: transitions with equal weight keep their order (ascending label).
   // most states hold a handful of transitions.
-  // the comparator stays a lambda: WeightedTransitionCompare decays to a function pointer that a
-  // sort of the standard library or of boost cannot inline
+  // the comparator stays a lambda: a free function decays to a function pointer that a sort of
+  // the standard library or of boost cannot inline
   const auto weight_descends = [](const WeightedTransition& a, const WeightedTransition& b) {
     return a.weight > b.weight;
   };
