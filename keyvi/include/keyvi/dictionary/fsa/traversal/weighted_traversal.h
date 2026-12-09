@@ -80,7 +80,7 @@ static constexpr size_t INSERTION_SORT_LIMIT = 16;
 // it sorts in place, so a short range pays no heap allocation, and it reads the weight directly
 // instead of through a comparator that the sort cannot inline.
 // on a range that already descends it does one comparison per transition and no move
-inline void SortTransitionsByWeight(std::vector<WeightedTransition>* transitions) {
+inline void InsertionSortTransitionsByWeight(std::vector<WeightedTransition>* transitions) {
   for (size_t i = 1; i < transitions->size(); ++i) {
     const WeightedTransition transition = (*transitions)[i];
     size_t position = i;
@@ -116,7 +116,7 @@ inline void TraversalState<WeightedTransition>::PostProcess(TraversalPayload<Wei
   }
 
   if (transitions.size() <= INSERTION_SORT_LIMIT) {
-    SortTransitionsByWeight(&transitions);
+    InsertionSortTransitionsByWeight(&transitions);
     return;
   }
 
