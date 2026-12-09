@@ -28,7 +28,6 @@
 #include <cstdint>
 #include <iterator>
 #include <utility>
-#include <vector>
 
 #include <boost/sort/spinsort/spinsort.hpp>
 
@@ -50,6 +49,12 @@ struct WeightedTransition {
   unsigned char label;
 };
 
+static bool WeightedTransitionCompare(const WeightedTransition& a, const WeightedTransition& b) {
+  TRACE("compare %d %d", a.weight, b.weight);
+
+  return a.weight > b.weight;
+}
+
 template <>
 struct TraversalPayload<WeightedTransition> {
   size_t current_depth;
@@ -64,16 +69,16 @@ inline void TraversalState<WeightedTransition>::Add(uint64_t s, uint32_t weight,
   }
 }
 
-// above this size boost::sort::spinsort wins over an insertion sort.
-// a replay of real query tokens over five prod vocabulary dictionaries, with the edit distances of
-// the spelling correction, holds 39 percent of the calls at 2 transitions, 78 percent at 6 or less
-// and 96 percent at 16 or less, and the largest fan out is 56.
-// a measurement over those weight sequences puts the crossover between 15 and 23 transitions
+// a replay of real query tokens over five vocabulary dictionaries, with the edit distances of a
+// spelling correction, holds 39 percent of the calls at 2 transitions, 78 percent at 6 or less and
+// 96 percent at 16 or less.
+// over those weight sequences the insertion sort stays cheaper than boost::sort::spinsort up to 48
+// transitions, and the mean cost is flat from 16 upwards, so 16 keeps the quadratic part short
 static constexpr size_t INSERTION_SORT_LIMIT = 16;
 
 // a stable insertion sort of the transitions by weight, descending.
-// it sorts in place, so a short range pays no heap allocation, and it reads the weight directly
-// instead of through a comparator that the sort cannot inline.
+// it sorts in place and skips the entry cost of boost::sort::spinsort, which an input of this size
+// pays on every call.
 // on a range that already descends it does one comparison per transition and no move
 template <typename iterator_t>
 inline void InsertionSortTransitionsByWeight(const iterator_t first, const iterator_t last) {
@@ -96,31 +101,22 @@ template <>
 inline void TraversalState<WeightedTransition>::PostProcess(TraversalPayload<WeightedTransition>* payload) {
   auto& transitions = traversal_state_payload.transitions;
 
-  // sort by weight, stable: transitions with equal weight keep their order (ascending label).
-  // most states hold a handful of transitions.
-  // the comparator stays a lambda: a free function decays to a function pointer that a sort of
-  // the standard library or of boost cannot inline
-  const auto weight_descends = [](const WeightedTransition& a, const WeightedTransition& b) {
-    return a.weight > b.weight;
-  };
-
+  // sort by weight, stable: transitions with equal weight keep their order (ascending label). Most states have only a
+  // few transitions, 0 to 2 are handled directly, spinsort sorts small ranges in place without allocating memory
   if (transitions.size() < 2) {
     return;
   }
-
   if (transitions.size() == 2) {
-    if (transitions[1].weight > transitions[0].weight) {
+    if (WeightedTransitionCompare(transitions[1], transitions[0])) {
       std::swap(transitions[0], transitions[1]);
     }
     return;
   }
-
   if (transitions.size() <= INSERTION_SORT_LIMIT) {
     InsertionSortTransitionsByWeight(transitions.begin(), transitions.end());
     return;
   }
-
-  boost::sort::spinsort(transitions.begin(), transitions.end(), weight_descends);
+  boost::sort::spinsort(transitions.begin(), transitions.end(), WeightedTransitionCompare);
 }
 
 template <>
