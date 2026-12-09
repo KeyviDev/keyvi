@@ -26,6 +26,7 @@
 #define KEYVI_DICTIONARY_FSA_TRAVERSAL_WEIGHTED_TRAVERSAL_H_
 
 #include <cstdint>
+#include <iterator>
 #include <utility>
 #include <vector>
 
@@ -74,15 +75,20 @@ static constexpr size_t INSERTION_SORT_LIMIT = 16;
 // it sorts in place, so a short range pays no heap allocation, and it reads the weight directly
 // instead of through a comparator that the sort cannot inline.
 // on a range that already descends it does one comparison per transition and no move
-inline void InsertionSortTransitionsByWeight(std::vector<WeightedTransition>* transitions) {
-  for (size_t i = 1; i < transitions->size(); ++i) {
-    const WeightedTransition transition = (*transitions)[i];
-    size_t position = i;
-    while (position > 0 && (*transitions)[position - 1].weight < transition.weight) {
-      (*transitions)[position] = (*transitions)[position - 1];
+template <typename iterator_t>
+inline void InsertionSortTransitionsByWeight(const iterator_t first, const iterator_t last) {
+  if (first == last) {
+    return;
+  }
+
+  for (iterator_t i = std::next(first); i != last; ++i) {
+    const auto transition = *i;
+    iterator_t position = i;
+    while (position != first && std::prev(position)->weight < transition.weight) {
+      *position = *std::prev(position);
       --position;
     }
-    (*transitions)[position] = transition;
+    *position = transition;
   }
 }
 
@@ -110,7 +116,7 @@ inline void TraversalState<WeightedTransition>::PostProcess(TraversalPayload<Wei
   }
 
   if (transitions.size() <= INSERTION_SORT_LIMIT) {
-    InsertionSortTransitionsByWeight(&transitions);
+    InsertionSortTransitionsByWeight(transitions.begin(), transitions.end());
     return;
   }
 
