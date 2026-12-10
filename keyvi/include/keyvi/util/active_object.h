@@ -77,7 +77,7 @@ class ActiveObject final {
 
   template <typename F>
   void operator()(F f) {
-    queue_.enqueue([=] { f(*resource_); });
+    queue_.enqueue([this, f] { f(*resource_); });
   }
 
   size_t Size() const { return queue_.size_approx(); }

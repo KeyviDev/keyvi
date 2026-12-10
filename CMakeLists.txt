@@ -21,7 +21,7 @@ if(KEYVI_CLANG_TIDY)
   find_program(CLANGTIDY clang-tidy)
   if(CLANGTIDY)
     message ("-- Found clang-tidy")
-    set(CMAKE_CXX_CLANG_TIDY clang-tidy; --extra-arg-before=-std=c++17)
+    set(CMAKE_CXX_CLANG_TIDY clang-tidy; --extra-arg-before=-std=c++20)
   else()
     message(FATAL_ERROR "clang-tidy requested but not found")
   endif()
@@ -32,8 +32,8 @@ set(CMAKE_MODULE_PATH "${CMAKE_MODULE_PATH};${CMAKE_CURRENT_SOURCE_DIR}/cmake_mo
 
 #### Compiler Flags ####
 
-# configure C++17
-set(CMAKE_CXX_STANDARD 17)
+# configure C++20
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "Minimum OS X deployment version")
 
@@ -282,7 +282,7 @@ add_custom_target(bindings
 string(REPLACE ";" " " _KEYVI_INCLUDES "${KEYVI_INCLUDES}")
 
 # compile flags
-set(_KEYVI_CXX_FLAGS_ALL "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_${CMAKE_BUILD_TYPE_UPPER}} ${_KEYVI_CXX_FLAGS} ${_KEVYI_COMPILE_OPTIONS} -std=c++17")
+set(_KEYVI_CXX_FLAGS_ALL "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_${CMAKE_BUILD_TYPE_UPPER}} ${_KEYVI_CXX_FLAGS} ${_KEVYI_COMPILE_OPTIONS} -std=c++20")
 
 configure_file(keyvi/flags.cmake keyvi/flags)
 
