@@ -82,11 +82,7 @@ static constexpr size_t INSERTION_SORT_LIMIT = 16;
 // on a range that already descends it does one comparison per transition and no move
 template <typename iterator_t>
 inline void InsertionSortTransitionsByWeight(const iterator_t first, const iterator_t last) {
-  if (first == last) {
-    return;
-  }
-
-  for (iterator_t i = std::next(first); i != last; ++i) {
+  for (iterator_t i = first; i != last; ++i) {
     const auto transition = *i;
     iterator_t position = i;
     while (position != first && std::prev(position)->weight < transition.weight) {
