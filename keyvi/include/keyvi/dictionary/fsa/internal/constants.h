@@ -80,6 +80,8 @@ static const char MINIMIZATION_KEY[] = "minimization";
 static const char SINGLE_PRECISION_FLOAT_KEY[] = "floating_point_precision";
 static const char PARALLEL_SORT_THRESHOLD_KEY[] = "parallel_sort_threshold";
 static const char VECTOR_SIZE_KEY[] = "vector_size";
+// format of JSON dictionaries, see json_dictionary_compiler_version_wrapper.h
+static constexpr const char* VALUE_STORE_VERSION_KEY = "value_store_version";
 static const char MERGE_MODE[] = "merge_mode";
 static const char MERGE_APPEND[] = "append";
 

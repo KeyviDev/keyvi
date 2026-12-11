@@ -27,10 +27,12 @@
 
 #include <algorithm>
 #include <array>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "keyvi/dictionary/dictionary_types.h"
 #include "keyvi/dictionary/fsa/automata.h"
 #include "keyvi/dictionary/fsa/generator.h"
 #include "keyvi/dictionary/fsa/internal/float_vector_value_store.h"
@@ -114,6 +116,22 @@ class CompilationUtils {
 
     dictionary::fsa::automata_t f(new dictionary::fsa::Automata(file_name.c_str()));
     return f;
+  }
+
+  /** Compiles a JSON dictionary with the JsonDictionaryCompiler, e.g. in the format given by "value_store_version" */
+  static dictionary::fsa::automata_t CompileJson(std::vector<std::pair<std::string, std::string>>* input,
+                                                 const std::string& file_name,
+                                                 const keyvi::util::parameters_t& params) {
+    keyvi::util::parameters_t compiler_params = params;
+    compiler_params.emplace("memory_limit_mb", "10");
+    dictionary::JsonDictionaryCompiler compiler(compiler_params);
+    for (const auto& [key, value] : *input) {
+      compiler.Add(key, value);
+    }
+    compiler.Compile();
+    compiler.WriteToFile(file_name);
+
+    return std::make_shared<dictionary::fsa::Automata>(file_name);
   }
 
   static dictionary::fsa::automata_t CompileIntWithInnerWeights(std::vector<std::pair<std::string, uint32_t>>* input,
