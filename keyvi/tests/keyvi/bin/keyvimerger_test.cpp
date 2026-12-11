@@ -17,6 +17,7 @@
 //
 
 #include <cstdlib>
+#include <filesystem>
 #include <string>
 #include <utility>
 #include <vector>
@@ -30,6 +31,10 @@
 #include <boost/process/v2/stdio.hpp>
 #include <boost/test/unit_test.hpp>
 
+#include "keyvi/dictionary/dictionary.h"
+#include "keyvi/dictionary/dictionary_properties.h"
+#include "keyvi/dictionary/dictionary_types.h"
+#include "keyvi/dictionary/json_dictionary_compiler_common.h"
 #include "keyvi/index/constants.h"
 #include "keyvi/testing/temp_dictionary.h"
 
@@ -37,9 +42,10 @@ namespace keyvi::bin {
 
 namespace {
 
-/** runs keyvimerger, checks that it fails with an error message that contains expected */
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-void CheckKeyviMergerFails(const std::vector<std::string>& args, const std::string& expected) {
+using dictionary::fsa::internal::value_store_t;
+
+/** runs keyvimerger with the given arguments, returns the exit code and the error output */
+std::pair<int, std::string> RunKeyviMerger(const std::vector<std::string>& args) {
   boost::filesystem::path path{std::getenv("KEYVI_UNITTEST_BASEPATH")};  // NOLINT(concurrency-mt-unsafe)
   path /= DEFAULT_KEYVIMERGER_BIN;  // NOLINT(cppcoreguidelines-pro-bounds-array-to-pointer-decay,hicpp-no-array-decay)
   BOOST_REQUIRE(boost::filesystem::is_regular_file(path));
@@ -52,9 +58,18 @@ void CheckKeyviMergerFails(const std::vector<std::string>& args, const std::stri
   boost::system::error_code ec;  // EOF once the process exits
   boost::asio::read(error_pipe, boost::asio::dynamic_buffer(errors), ec);
 
-  BOOST_CHECK_EQUAL(1, process.wait());
-  BOOST_CHECK_MESSAGE(errors.rfind("ERROR: ", 0) == 0 && errors.find(expected) != std::string::npos,
-                      "expected 'ERROR: ..." << expected << "...', got: " << errors);
+  return {process.wait(), errors};
+}
+
+/** runs keyvimerger, checks that it fails with an error message that contains all of expected */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+void CheckKeyviMergerFails(const std::vector<std::string>& args, const std::vector<std::string>& expected) {
+  const auto [exit_code, errors] = RunKeyviMerger(args);
+  BOOST_CHECK_EQUAL(1, exit_code);
+  BOOST_CHECK_MESSAGE(errors.starts_with("ERROR: "), "expected 'ERROR: ...', got: " << errors);
+  for (const auto& message : expected) {
+    BOOST_CHECK_MESSAGE(errors.find(message) != std::string::npos, "missing '" << message << "' in: " << errors);
+  }
 }
 
 /** a path in the temp directory that does not exist */
@@ -63,18 +78,63 @@ std::string UniquePath() {
       .string();
 }
 
+/** compiles a JSON dictionary in the given format */
+testing::TempDictionary Compile(const value_store_t type, std::vector<std::pair<std::string, std::string>> data) {
+  return testing::TempDictionary::makeTempDictionaryFromJson(
+      &data, {{"value_store_version", dictionary::JsonFormatVersion(type)}});
+}
+
+void CheckMergeKeepsFormat(const value_store_t type) {
+  const testing::TempDictionary input_1 = Compile(type, {{"a", R"({"x":1})"}, {"b", R"({"x":2})"}});
+  const testing::TempDictionary input_2 = Compile(type, {{"b", R"({"x":3})"}, {"c", "[1,2]"}});
+  const std::string output = UniquePath();
+
+  BOOST_CHECK_EQUAL(0, RunKeyviMerger({"-i", input_1.GetFileName(), "-i", input_2.GetFileName(), "-o", output}).first);
+  BOOST_CHECK(dictionary::DictionaryProperties::FromFile(output).GetValueStoreType() == type);
+
+  {
+    const dictionary::Dictionary d(output);
+    BOOST_CHECK_EQUAL(R"({"x":1})", d["a"]->GetValueAsString());
+    BOOST_CHECK_EQUAL(R"({"x":3})", d["b"]->GetValueAsString());
+    BOOST_CHECK_EQUAL("[1,2]", d["c"]->GetValueAsString());
+  }
+  std::filesystem::remove(output);
+}
+
 }  // namespace
 
 BOOST_AUTO_TEST_SUITE(KeyviMergerTests)
 
+BOOST_AUTO_TEST_CASE(MergeJson) {
+  CheckMergeKeepsFormat(value_store_t::JSON);
+}
+
+BOOST_AUTO_TEST_CASE(MergeJson2) {
+  CheckMergeKeepsFormat(value_store_t::JSON_V2);
+}
+
+BOOST_AUTO_TEST_CASE(MergeMixedFormatsFails) {
+  const testing::TempDictionary json_dictionary = Compile(value_store_t::JSON, {{"a", "1"}});
+  const testing::TempDictionary json2_dictionary = Compile(value_store_t::JSON_V2, {{"b", "2"}});
+  const std::string& json = json_dictionary.GetFileName();
+  const std::string& json2 = json2_dictionary.GetFileName();
+
+  // the error names the format of every input
+  const std::vector<std::string> expected = {"same format", json + ": JSON value_store_version 1",
+                                             json2 + ": JSON value_store_version 2"};
+  CheckKeyviMergerFails({"-i", json, "-i", json2, "-o", UniquePath()}, expected);
+  CheckKeyviMergerFails({"-i", json2, "-i", json, "-o", UniquePath()}, expected);
+}
+
 BOOST_AUTO_TEST_CASE(MergeOtherTypesFails) {
   std::vector<std::pair<std::string, std::string>> input = {{"a", "b"}};
   const testing::TempDictionary strings(&input);
-  CheckKeyviMergerFails({"-i", strings.GetFileName(), "-o", UniquePath()}, "same type");
+  CheckKeyviMergerFails({"-i", strings.GetFileName(), "-o", UniquePath()},
+                        {strings.GetFileName() + ": not a JSON dictionary"});
 }
 
 BOOST_AUTO_TEST_CASE(MissingInputFails) {
-  CheckKeyviMergerFails({"-i", UniquePath(), "-o", UniquePath()}, "not found");
+  CheckKeyviMergerFails({"-i", UniquePath(), "-o", UniquePath()}, {"not found"});
 }
 
 BOOST_AUTO_TEST_SUITE_END()
