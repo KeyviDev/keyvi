@@ -59,7 +59,7 @@
 #define BIG_ENDIAN
 #endif
 #elif defined(OS_FREEBSD) || defined(OS_OPENBSD) || defined(OS_NETBSD) || defined(OS_DRAGONFLYBSD)
-#include <sys/endian.h>
+#include <sys/endian.h>  // IWYU pragma: export
 #include <sys/types.h>
 #elif defined(__linux__) && (__BYTE_ORDER == __LITTLE_ENDIAN) && (__GLIBC__ <= 2 && __GLIBC_MINOR__ < 9)
 #include <arpa/inet.h>
@@ -98,7 +98,7 @@
 #endif
 
 #else
-#include <endian.h>
+#include <endian.h>  // IWYU pragma: export
 #if __BYTE_ORDER == __LITTLE_ENDIAN
 #define KEYVI_LITTLE_ENDIAN
 #elif __BYTE_ORDER == __BIG_ENDIAN
