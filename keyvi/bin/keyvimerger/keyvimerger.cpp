@@ -23,6 +23,7 @@
  *      Author: hendrik
  */
 
+#include <exception>
 #include <functional>
 #include <iostream>
 #include <ostream>
@@ -60,7 +61,7 @@ keyvi::util::parameters_t extract_parameters(const boost::program_options::varia
   return ret;
 }
 
-int main(int argc, char** argv) {
+int main(int argc, char** argv) try {
   std::vector<std::string> input_files;
   std::string output_file;
 
@@ -132,4 +133,7 @@ int main(int argc, char** argv) {
   }
 
   return 0;
+} catch (const std::exception& e) {
+  std::cerr << "ERROR: " << e.what() << '\n';
+  return 1;
 }
