@@ -42,7 +42,7 @@ Full API documentation is available at [keyvidev.github.io/keyvi](https://keyvid
 
 The crate builds the keyvi C++ core via CMake and generates Rust bindings with [bindgen](https://github.com/rust-lang/rust-bindgen). You need:
 
-- A C++17 compiler (GCC >= 7 or Clang >= 5)
+- A C++20 compiler (GCC >= 11 or Clang >= 14)
 - CMake >= 3.13
 - Boost >= 1.70
 

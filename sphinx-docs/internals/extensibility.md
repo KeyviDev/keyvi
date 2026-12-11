@@ -1,6 +1,6 @@
 # Extensibility
 
-The keyvi compiler is implemented in C++17 and uses templates to allow customization, like having a different
+The keyvi compiler is implemented in C++20 and uses templates to allow customization, like having a different
 persistence layer, different minimization, etc.
 
 The most useful customization are different value types:
