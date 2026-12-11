@@ -23,6 +23,7 @@
  *      Author: hendrik
  */
 
+#include <algorithm>
 #include <cstddef>
 #include <exception>
 #include <iostream>
@@ -40,8 +41,11 @@
 #include <boost/program_options/variables_map.hpp>
 #include <boost/range/iterator_range_core.hpp>
 
+#include "keyvi/dictionary/dictionary_properties.h"
 #include "keyvi/dictionary/dictionary_types.h"
 #include "keyvi/dictionary/fsa/internal/constants.h"
+#include "keyvi/dictionary/fsa/internal/json_dictionary_compiler_version_wrapper.h"
+#include "keyvi/dictionary/fsa/internal/value_store_types.h"
 #include "keyvi/util/configuration.h"
 
 /** Extracts the parameters. */
@@ -57,6 +61,45 @@ keyvi::util::parameters_t extract_parameters(const boost::program_options::varia
   }
   return ret;
 }
+
+namespace {
+
+using keyvi::dictionary::fsa::internal::value_store_t;
+
+bool IsJsonFormat(const value_store_t type) {
+  return type == value_store_t::JSON || type == value_store_t::JSON_V2;
+}
+
+/** The JSON format of type for error messages. */
+std::string JsonFormatDescription(const value_store_t type) {
+  if (IsJsonFormat(type)) {
+    return std::string("JSON ") + VALUE_STORE_VERSION_KEY + " " +
+           keyvi::dictionary::fsa::internal::JsonFormatVersion(type);
+  }
+  return "not a JSON dictionary (value store type " + std::to_string(static_cast<int>(type)) + ")";
+}
+
+/** Checks that the inputs are JSON dictionaries of the same format, the error lists the format of every input. */
+void CheckJsonFormatOfInputs(const std::vector<std::string>& inputs) {
+  std::vector<value_store_t> types;
+  types.reserve(inputs.size());
+  for (const auto& input : inputs) {
+    types.push_back(keyvi::dictionary::DictionaryProperties::FromFile(input).GetValueStoreType());
+  }
+
+  const auto same_json_format = [&types](auto type) { return type == types[0] && IsJsonFormat(type); };
+  if (std::ranges::all_of(types, same_json_format)) {
+    return;
+  }
+
+  std::string message = "all inputs must be JSON dictionaries of the same format:";
+  for (size_t i = 0; i < inputs.size(); ++i) {
+    message += "\n  " + inputs[i] + ": " + JsonFormatDescription(types[i]);
+  }
+  throw std::invalid_argument(message);
+}
+
+}  // namespace
 
 int main(int argc, char** argv) try {
   std::vector<std::string> input_files;
@@ -113,6 +156,9 @@ int main(int argc, char** argv) try {
     if (vm.count("memory-limit") != 0U) {
       params[MEMORY_LIMIT_KEY] = vm["memory-limit"].as<std::string>();
     }
+
+    // the merged dictionary has the format of the inputs (e.g. JSON or JSON_V2), all inputs must have the same format
+    CheckJsonFormatOfInputs(inputs);
 
     keyvi::dictionary::JsonDictionaryMerger jsonDictionaryMerger(params);
     for (const auto& f : inputs) {
