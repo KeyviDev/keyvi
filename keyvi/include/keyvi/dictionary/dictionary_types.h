@@ -32,9 +32,9 @@
 #include "keyvi/dictionary/fsa/internal/int_inner_weights_value_store.h"
 #include "keyvi/dictionary/fsa/internal/int_value_store.h"
 #include "keyvi/dictionary/fsa/internal/ivalue_store.h"
-#include "keyvi/dictionary/fsa/internal/json_value_store.h"
 #include "keyvi/dictionary/fsa/internal/sparse_array_persistence.h"
 #include "keyvi/dictionary/fsa/internal/string_value_store.h"
+#include "keyvi/dictionary/fsa/internal/v1/json_value_store.h"
 #include "keyvi/dictionary/secondary_key_dictionary_compiler.h"
 
 namespace keyvi {

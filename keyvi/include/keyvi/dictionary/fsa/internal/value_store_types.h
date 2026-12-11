@@ -40,7 +40,7 @@ enum class value_store_t {
   INT = 2,               //!< IntValueStore
   STRING = 3,            //!< StringValueStore
   JSON_DEPRECATED = 4,   //!< deprecated, not used
-  JSON = 5,              //!< JsonValueStore
+  JSON = 5,              //!< v1::JsonValueStore
   INT_WITH_WEIGHTS = 6,  //!< IntInnerWeightsValueStore
   FLOAT_VECTOR = 7,      //!< FloatVectorValueStore
 };
