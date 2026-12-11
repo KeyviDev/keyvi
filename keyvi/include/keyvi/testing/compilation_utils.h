@@ -36,9 +36,9 @@
 #include "keyvi/dictionary/fsa/internal/float_vector_value_store.h"
 #include "keyvi/dictionary/fsa/internal/int_inner_weights_value_store.h"
 #include "keyvi/dictionary/fsa/internal/int_value_store.h"
-#include "keyvi/dictionary/fsa/internal/json_value_store.h"
 #include "keyvi/dictionary/fsa/internal/sparse_array_persistence.h"
 #include "keyvi/dictionary/fsa/internal/string_value_store.h"
+#include "keyvi/dictionary/fsa/internal/v1/json_value_store.h"
 #include "keyvi/util/configuration.h"
 
 // #define ENABLE_TRACING
@@ -100,7 +100,7 @@ class CompilationUtils {
     dictionary::fsa::internal::SparseArrayPersistence<> p(2048, boost::filesystem::temp_directory_path());
 
     dictionary::fsa::Generator<dictionary::fsa::internal::SparseArrayPersistence<>,
-                               dictionary::fsa::internal::JsonValueStore>
+                               dictionary::fsa::internal::v1::JsonValueStore>
         g(keyvi::util::parameters_t({{"memory_limit_mb", "10"}}));
 
     for (const auto& pair : *input) {

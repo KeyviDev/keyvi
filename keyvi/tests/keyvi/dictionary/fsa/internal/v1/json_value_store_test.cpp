@@ -22,7 +22,7 @@
  *      Author: hendrik
  */
 
-#include "keyvi/dictionary/fsa/internal/json_value_store.h"
+#include "keyvi/dictionary/fsa/internal/v1/json_value_store.h"
 
 #include <filesystem>
 #include <string>
@@ -39,6 +39,7 @@ namespace keyvi {
 namespace dictionary {
 namespace fsa {
 namespace internal {
+namespace v1 {
 
 // The name of the suite must be a different name to your class
 BOOST_AUTO_TEST_SUITE(JsonValueTest)
@@ -157,6 +158,7 @@ BOOST_AUTO_TEST_CASE(persistence) {
 
 BOOST_AUTO_TEST_SUITE_END()
 
+} /* namespace v1 */
 } /* namespace internal */
 } /* namespace fsa */
 } /* namespace dictionary */

@@ -36,8 +36,8 @@
 #include "keyvi/dictionary/fsa/entry_iterator.h"
 #include "keyvi/dictionary/fsa/internal/int_inner_weights_value_store.h"
 #include "keyvi/dictionary/fsa/internal/int_value_store.h"
-#include "keyvi/dictionary/fsa/internal/json_value_store.h"
 #include "keyvi/dictionary/fsa/internal/sparse_array_persistence.h"
+#include "keyvi/dictionary/fsa/internal/v1/json_value_store.h"
 #include "keyvi/util/configuration.h"
 #include "keyvi/util/float_vector_value.h"
 
