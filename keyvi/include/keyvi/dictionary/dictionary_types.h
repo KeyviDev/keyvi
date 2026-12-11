@@ -34,9 +34,10 @@
 #include "keyvi/dictionary/fsa/internal/ivalue_store.h"
 #include "keyvi/dictionary/fsa/internal/sparse_array_persistence.h"
 #include "keyvi/dictionary/fsa/internal/string_value_store.h"
-#include "keyvi/dictionary/fsa/internal/v1/json_value_store.h"
-#include "keyvi/dictionary/fsa/internal/v2/json_value_store.h"  // NOLINT(misc-include-cleaner): ValueStoreComponents
+#include "keyvi/dictionary/json_dictionary_compiler_version_wrapper.h"
+#include "keyvi/dictionary/json_dictionary_merger_version_wrapper.h"
 #include "keyvi/dictionary/secondary_key_dictionary_compiler.h"
+#include "keyvi/dictionary/secondary_key_json_dictionary_compiler_version_wrapper.h"
 
 namespace keyvi {
 namespace dictionary {
@@ -55,11 +56,27 @@ using IntDictionaryCompiler = keyvi::dictionary::DictionaryCompiler<dictionary_t
 
 using KeyOnlyDictionaryCompiler = keyvi::dictionary::DictionaryCompiler<dictionary_type_t::KEY_ONLY>;
 
-using JsonDictionaryCompiler = keyvi::dictionary::DictionaryCompiler<dictionary_type_t::JSON>;
+using JsonDictionaryCompiler_V1 = keyvi::dictionary::DictionaryCompiler<dictionary_type_t::JSON>;
+
+using JsonDictionaryCompiler_V2 = keyvi::dictionary::DictionaryCompiler<dictionary_type_t::JSON_V2>;
+
+/**
+ * The default, chooses the format at runtime ("value_store_version"). Can later be switched to the _V2 alias, which
+ * only writes v2 and ignores "value_store_version".
+ */
+using JsonDictionaryCompiler = keyvi::dictionary::JsonDictionaryCompilerVersionWrapper;
 
 using StringDictionaryCompiler = keyvi::dictionary::DictionaryCompiler<dictionary_type_t::STRING>;
 
-using JsonDictionaryMerger = keyvi::dictionary::DictionaryMerger<dictionary_type_t::JSON>;
+using JsonDictionaryMerger_V1 = keyvi::dictionary::DictionaryMerger<dictionary_type_t::JSON>;
+
+using JsonDictionaryMerger_V2 = keyvi::dictionary::DictionaryMerger<dictionary_type_t::JSON_V2>;
+
+/**
+ * The default, chooses the format at runtime ("value_store_version"). Can later be switched to the _V2 alias, which
+ * only writes v2 and ignores "value_store_version".
+ */
+using JsonDictionaryMerger = keyvi::dictionary::JsonDictionaryMergerVersionWrapper;
 
 using CompletionDictionaryMerger = keyvi::dictionary::DictionaryMerger<dictionary_type_t::INT_WITH_WEIGHTS>;
 
@@ -69,7 +86,15 @@ using StringDictionaryMerger = keyvi::dictionary::DictionaryMerger<dictionary_ty
 
 using KeyOnlyDictionaryMerger = keyvi::dictionary::DictionaryMerger<dictionary_type_t::KEY_ONLY>;
 
-using JsonDictionaryIndexCompiler = keyvi::dictionary::DictionaryIndexCompiler<dictionary_type_t::JSON>;
+using JsonDictionaryIndexCompiler_V1 = keyvi::dictionary::DictionaryIndexCompiler<dictionary_type_t::JSON>;
+
+using JsonDictionaryIndexCompiler_V2 = keyvi::dictionary::DictionaryIndexCompiler<dictionary_type_t::JSON_V2>;
+
+/**
+ * The index compiler has no runtime choice: an index has one format, an index of another format can not be opened (see
+ * index_writer_worker.h). Switching to JsonDictionaryIndexCompiler_V2 changes the format of the index.
+ */
+using JsonDictionaryIndexCompiler = JsonDictionaryIndexCompiler_V1;
 
 // secondary key types
 using SecondaryKeyCompletionDictionaryCompiler =
@@ -83,7 +108,17 @@ using SecondaryKeyIntDictionaryCompiler = keyvi::dictionary::SecondaryKeyDiction
 using SecondaryKeyKeyOnlyDictionaryCompiler =
     keyvi::dictionary::SecondaryKeyDictionaryCompiler<dictionary_type_t::KEY_ONLY>;
 
-using SecondaryKeyJsonDictionaryCompiler = keyvi::dictionary::SecondaryKeyDictionaryCompiler<dictionary_type_t::JSON>;
+using SecondaryKeyJsonDictionaryCompiler_V1 =
+    keyvi::dictionary::SecondaryKeyDictionaryCompiler<dictionary_type_t::JSON>;
+
+using SecondaryKeyJsonDictionaryCompiler_V2 =
+    keyvi::dictionary::SecondaryKeyDictionaryCompiler<dictionary_type_t::JSON_V2>;
+
+/**
+ * The default, chooses the format at runtime ("value_store_version"). Can later be switched to the _V2 alias, which
+ * only writes v2 and ignores "value_store_version".
+ */
+using SecondaryKeyJsonDictionaryCompiler = keyvi::dictionary::SecondaryKeyJsonDictionaryCompilerVersionWrapper;
 
 using SecondaryKeyStringDictionaryCompiler =
     keyvi::dictionary::SecondaryKeyDictionaryCompiler<dictionary_type_t::STRING>;

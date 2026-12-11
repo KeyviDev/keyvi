@@ -34,6 +34,7 @@
 #include <boost/filesystem.hpp>
 
 #include "keyvi/testing/compilation_utils.h"
+#include "keyvi/util/configuration.h"
 
 namespace keyvi {
 namespace testing {
@@ -68,6 +69,15 @@ class TempDictionary final {
     t.CreateFileName();
     t.fsa_ = CompilationUtils::CompileJson(input, t.file_name_);
     return t;
+  }
+
+  /** a JSON dictionary compiled with the given parameters, e.g. the format ("value_store_version") */
+  static TempDictionary makeTempDictionaryFromJson(std::vector<std::pair<std::string, std::string>>* input,
+                                                   const keyvi::util::parameters_t& params) {
+    TempDictionary temp_dictionary;
+    temp_dictionary.CreateFileName();
+    temp_dictionary.fsa_ = CompilationUtils::CompileJson(input, temp_dictionary.file_name_, params);
+    return temp_dictionary;
   }
 
   static TempDictionary makeTempDictionaryFromFloats(std::vector<std::pair<std::string, std::vector<float>>>* input) {

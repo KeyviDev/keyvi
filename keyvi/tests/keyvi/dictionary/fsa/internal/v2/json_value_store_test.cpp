@@ -38,18 +38,14 @@
 
 #include "keyvi/compression/compression_selector.h"
 #include "keyvi/dictionary/dictionary.h"
-#include "keyvi/dictionary/dictionary_compiler.h"
-#include "keyvi/dictionary/dictionary_merger.h"
 #include "keyvi/dictionary/dictionary_properties.h"
+#include "keyvi/dictionary/dictionary_types.h"
 #include "keyvi/dictionary/fsa/internal/constants.h"
 #include "keyvi/dictionary/fsa/internal/value_store_properties.h"
 #include "keyvi/util/configuration.h"
 #include "keyvi/util/json_value.h"
 
 namespace keyvi::dictionary::fsa::internal::v2 {
-
-using Json2DictionaryCompiler = DictionaryCompiler<value_store_t::JSON_V2>;
-using Json2DictionaryMerger = DictionaryMerger<value_store_t::JSON_V2>;
 
 // The name of the suite must be a different name to your class
 BOOST_AUTO_TEST_SUITE(JsonValueV2Test)
@@ -172,14 +168,14 @@ BOOST_AUTO_TEST_CASE(compile_load_merge) {
   const std::string filename2 = "json2-dict-2.kv";
 
   {
-    Json2DictionaryCompiler compiler(keyvi::util::parameters_t{{"memory_limit_mb", "10"}});
+    JsonDictionaryCompiler_V2 compiler(keyvi::util::parameters_t{{"memory_limit_mb", "10"}});
     compiler.Add("abc", "{\"a\":1}");
     compiler.Add("abd", "{\"b\":2}");
     compiler.Compile();
     compiler.WriteToFile(filename1);
   }
   {
-    Json2DictionaryCompiler compiler(keyvi::util::parameters_t{{"memory_limit_mb", "10"}});
+    JsonDictionaryCompiler_V2 compiler(keyvi::util::parameters_t{{"memory_limit_mb", "10"}});
     compiler.Add("abd", "{\"b\":3}");
     compiler.Add("xyz", "[1,2,3]");
     compiler.Compile();
@@ -200,7 +196,7 @@ BOOST_AUTO_TEST_CASE(compile_load_merge) {
 
   for (const auto& params : merge_configurations) {
     const std::string merged_filename = "json2-dict-merged.kv";
-    Json2DictionaryMerger merger(params);
+    JsonDictionaryMerger_V2 merger(params);
     merger.Add(filename1);
     merger.Add(filename2);
     merger.Merge(merged_filename);
@@ -331,7 +327,7 @@ BOOST_AUTO_TEST_CASE(merge_requires_same_compression_prefix) {
   const std::string snappy_file = "json2-dict-prefix-snappy.kv";
   for (const auto& [filename, compression] :
        {std::pair{file_1, std::string("zstd")}, std::pair{snappy_file, std::string("snappy")}}) {
-    Json2DictionaryCompiler compiler(
+    JsonDictionaryCompiler_V2 compiler(
         keyvi::util::parameters_t{{"memory_limit_mb", "10"}, {COMPRESSION_KEY, compression}});
     compiler.Add("abc", "{\"a\":1}");
     compiler.Compile();
@@ -353,7 +349,7 @@ BOOST_AUTO_TEST_CASE(merge_requires_same_compression_prefix) {
                     DictionaryProperties::FromFile(file_2).GetValueStoreProperties().GetCompressionPrefix());
 
   auto merge_error = [](const std::string& a, const std::string& b) -> std::string {
-    Json2DictionaryMerger merger(keyvi::util::parameters_t{{"memory_limit_mb", "10"}});
+    JsonDictionaryMerger_V2 merger(keyvi::util::parameters_t{{"memory_limit_mb", "10"}});
     merger.Add(a);
     merger.Add(b);
     try {
@@ -384,7 +380,7 @@ BOOST_AUTO_TEST_CASE(merge_requires_same_compression) {
   // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   auto compile = [](const std::string& filename, const std::string& compression,
                     const std::vector<std::pair<std::string, std::string>>& data) {
-    Json2DictionaryCompiler compiler(
+    JsonDictionaryCompiler_V2 compiler(
         keyvi::util::parameters_t{{"memory_limit_mb", "10"}, {COMPRESSION_KEY, compression}});
     for (const auto& [key, value] : data) {
       compiler.Add(key, value);
@@ -426,7 +422,7 @@ BOOST_AUTO_TEST_CASE(merge_requires_same_compression) {
 
     // same compression: merge works and the compression is preserved
     {
-      Json2DictionaryMerger merger(params);
+      JsonDictionaryMerger_V2 merger(params);
       merger.Add(zlib_file_1);
       merger.Add(zlib_file_2);
       merger.Merge(merged_filename);
@@ -449,7 +445,7 @@ BOOST_AUTO_TEST_CASE(merge_requires_same_compression) {
 
     // the compression prefix (zstd magic number) is preserved
     {
-      Json2DictionaryMerger merger(params);
+      JsonDictionaryMerger_V2 merger(params);
       merger.Add(zstd_file_1);
       merger.Add(zstd_file_2);
       merger.Merge(merged_filename);
@@ -468,7 +464,7 @@ BOOST_AUTO_TEST_CASE(merge_requires_same_compression) {
 
     // different compression: merge is rejected
     for (const auto& other_file : {snappy_file, raw_file, zstd_file_1}) {
-      Json2DictionaryMerger merger(params);
+      JsonDictionaryMerger_V2 merger(params);
       merger.Add(zlib_file_1);
       merger.Add(other_file);
       BOOST_CHECK_THROW(merger.Merge(merged_filename), std::invalid_argument);
