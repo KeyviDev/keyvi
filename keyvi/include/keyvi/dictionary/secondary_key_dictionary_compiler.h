@@ -139,6 +139,9 @@ class SecondaryKeyDictionaryCompiler final {
     secondary_key_compiler.Write(stream);
   }
 
+  /** The value store type of the dictionary this writes. */
+  [[nodiscard]] static constexpr fsa::internal::value_store_t GetValueStoreType() { return ValueStoreType; }
+
   void WriteToFile(const std::string& filename) {
     std::ofstream out_stream = keyvi::util::OsUtils::OpenOutFileStream(filename);
 

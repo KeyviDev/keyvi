@@ -184,6 +184,9 @@ class DictionaryCompiler final {
     generator_->Write(stream);
   }
 
+  /** The value store type of the dictionary this writes. */
+  [[nodiscard]] static constexpr fsa::internal::value_store_t GetValueStoreType() { return ValueStoreType; }
+
   void WriteToFile(const std::string& filename) {
     if (!generator_) {
       throw compiler_exception("not compiled yet");
