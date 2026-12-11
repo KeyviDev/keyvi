@@ -25,6 +25,8 @@
 #ifndef KEYVI_DICTIONARY_FSA_INTERNAL_VALUE_STORE_TYPES_H_
 #define KEYVI_DICTIONARY_FSA_INTERNAL_VALUE_STORE_TYPES_H_
 
+#include <stdexcept>
+
 namespace keyvi {
 namespace dictionary {
 namespace fsa {
@@ -43,6 +45,7 @@ enum class value_store_t {
   JSON = 5,              //!< v1::JsonValueStore
   INT_WITH_WEIGHTS = 6,  //!< IntInnerWeightsValueStore
   FLOAT_VECTOR = 7,      //!< FloatVectorValueStore
+  JSON_V2 = 8,           //!< v2::JsonValueStore
 };
 
 /**
@@ -57,6 +60,7 @@ inline bool ValueStoreHasPersistedProperties(const value_store_t type) {
     case value_store_t::STRING:
     case value_store_t::JSON:
     case value_store_t::FLOAT_VECTOR:
+    case value_store_t::JSON_V2:
       return true;
     case value_store_t::JSON_DEPRECATED:
       throw std::invalid_argument("Deprecated Value Storage type");

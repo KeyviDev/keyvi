@@ -35,6 +35,7 @@
 #include "keyvi/dictionary/fsa/internal/sparse_array_persistence.h"
 #include "keyvi/dictionary/fsa/internal/string_value_store.h"
 #include "keyvi/dictionary/fsa/internal/v1/json_value_store.h"
+#include "keyvi/dictionary/fsa/internal/v2/json_value_store.h"  // NOLINT(misc-include-cleaner): ValueStoreComponents
 #include "keyvi/dictionary/secondary_key_dictionary_compiler.h"
 
 namespace keyvi {
