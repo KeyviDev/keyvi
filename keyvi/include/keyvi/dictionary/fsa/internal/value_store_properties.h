@@ -25,53 +25,57 @@
 #ifndef KEYVI_DICTIONARY_FSA_INTERNAL_VALUE_STORE_PROPERTIES_H_
 #define KEYVI_DICTIONARY_FSA_INTERNAL_VALUE_STORE_PROPERTIES_H_
 
+#include <array>
+#include <bit>
 #include <cstddef>
-#include <fstream>
+#include <cstdint>
+#include <cstdio>
+#include <ios>
+#include <istream>
+#include <ostream>
+#include <stdexcept>
 #include <string>
-
-#include <boost/lexical_cast.hpp>
+#include <utility>
 
 #include "rapidjson/document.h"
 #include "rapidjson/stringbuffer.h"
 #include "rapidjson/writer.h"
 
+#include "keyvi/dictionary/util/endian.h"
 #include "keyvi/util/serialization_utils.h"
 
 // #define ENABLE_TRACING
 #include "keyvi/dictionary/util/trace.h"
 
-namespace keyvi {
-namespace dictionary {
-namespace fsa {
-namespace internal {
+namespace keyvi::dictionary::fsa::internal {
 
-static const char COMPRESSION_PROPERTY[] = "__compression";
-static const char SIZE_PROPERTY[] = "size";
-static const char UNIQUE_VALUES_PROPERTY[] = "unique_values";
-static const char VALUES_PROPERTY[] = "values";
+static constexpr const char* COMPRESSION_PROPERTY = "__compression";
+static constexpr const char* SIZE_PROPERTY = "size";
+static constexpr const char* UNIQUE_VALUES_PROPERTY = "unique_values";
+static constexpr const char* VALUES_PROPERTY = "values";
 
 class ValueStoreProperties final {
  public:
-  ValueStoreProperties() {}
+  ValueStoreProperties() = default;
 
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   ValueStoreProperties(const size_t offset, const size_t size, const size_t number_of_values,
-                       const size_t number_of_unique_values, const std::string& compression) {
-    offset_ = offset;
-    size_ = size;
-    number_of_values_ = number_of_values;
-    number_of_unique_values_ = number_of_unique_values;
-    compression_ = compression;
-  }
+                       const size_t number_of_unique_values, std::string compression)
+      : offset_(offset),
+        size_(size),
+        number_of_values_(number_of_values),
+        number_of_unique_values_(number_of_unique_values),
+        compression_(std::move(compression)) {}
 
-  size_t GetSize() const { return size_; }
+  [[nodiscard]] size_t GetSize() const { return size_; }
 
-  size_t GetOffset() const { return offset_; }
+  [[nodiscard]] size_t GetOffset() const { return offset_; }
 
-  size_t GetNumberOfValues() const { return number_of_values_; }
+  [[nodiscard]] size_t GetNumberOfValues() const { return number_of_values_; }
 
-  size_t GetNumberOfUniqueValues() const { return number_of_unique_values_; }
+  [[nodiscard]] size_t GetNumberOfUniqueValues() const { return number_of_unique_values_; }
 
-  std::string GetStatistics() const {
+  [[nodiscard]] std::string GetStatistics() const {
     rapidjson::StringBuffer string_buffer;
     rapidjson::Writer<rapidjson::StringBuffer> writer(string_buffer);
 
@@ -91,7 +95,7 @@ class ValueStoreProperties final {
     writer->Uint64(number_of_values_);
     writer->Key(UNIQUE_VALUES_PROPERTY);
     writer->Uint64(number_of_unique_values_);
-    if (compression_.size() > 0) {
+    if (!compression_.empty()) {
       writer->Key(COMPRESSION_PROPERTY);
       writer->String(compression_);
     }
@@ -104,7 +108,7 @@ class ValueStoreProperties final {
    * Historically, version 2 used boost property trees which serialize everything as string,
    * that's why we do here as well.
    */
-  void WriteAsJsonV2(std::ostream& stream) {
+  void WriteAsJsonV2(std::ostream& stream) const {
     rapidjson::StringBuffer string_buffer;
 
     {
@@ -117,28 +121,29 @@ class ValueStoreProperties final {
       writer.String(std::to_string(number_of_values_));
       writer.Key(UNIQUE_VALUES_PROPERTY);
       writer.String(std::to_string(number_of_unique_values_));
-      if (compression_.size() > 0) {
+      if (!compression_.empty()) {
         writer.Key(COMPRESSION_PROPERTY);
         writer.String(compression_);
       }
       writer.EndObject();
     }
 
-    uint32_t size = htobe32(string_buffer.GetLength());
-    stream.write(reinterpret_cast<const char*>(&size), sizeof(uint32_t));
-    stream.write(string_buffer.GetString(), string_buffer.GetLength());
+    const uint32_t size = htobe32(string_buffer.GetLength());
+    const auto size_bytes = std::bit_cast<std::array<char, sizeof(size)>>(size);
+    stream.write(size_bytes.data(), size_bytes.size());
+    stream.write(string_buffer.GetString(), static_cast<std::streamsize>(string_buffer.GetLength()));
   }
 
   static ValueStoreProperties FromJson(std::istream& stream) {
     rapidjson::Document value_store_properties;
     keyvi::util::SerializationUtils::ReadLengthPrefixedJsonRecord(stream, &value_store_properties);
-    const size_t offset = stream.tellg();
+    const auto offset = static_cast<size_t>(stream.tellg());
     const size_t size =
         keyvi::util::SerializationUtils::GetOptionalSizeFromValueOrString(value_store_properties, SIZE_PROPERTY, 0);
 
     // check for file truncation
     if (size > 0) {
-      stream.seekg(size - 1, stream.cur);
+      stream.seekg(static_cast<std::streamoff>(size - 1), std::istream::cur);
       if (stream.peek() == EOF) {
         throw std::invalid_argument("file is corrupt(truncated)");
       }
@@ -150,11 +155,15 @@ class ValueStoreProperties final {
         value_store_properties, UNIQUE_VALUES_PROPERTY, 0);
 
     std::string compression;
-    if (value_store_properties.HasMember(COMPRESSION_PROPERTY)) {
-      compression = value_store_properties[COMPRESSION_PROPERTY].GetString();
+    const auto compression_member = value_store_properties.FindMember(COMPRESSION_PROPERTY);
+    if (compression_member != value_store_properties.MemberEnd()) {
+      if (!compression_member->value.IsString()) {
+        throw std::invalid_argument("file is corrupt: invalid compression property");
+      }
+      compression = compression_member->value.GetString();
     }
 
-    return ValueStoreProperties(offset, size, number_of_values, number_of_unique_values, compression);
+    return {offset, size, number_of_values, number_of_unique_values, compression};
   }
 
  private:
@@ -163,12 +172,8 @@ class ValueStoreProperties final {
   size_t number_of_values_ = 0;
   size_t number_of_unique_values_ = 0;
   std::string compression_;
-  std::string compression_threshold_;
-};  // namespace internal
+};
 
-}  // namespace internal
-}  // namespace fsa
-}  // namespace dictionary
-} /* namespace keyvi */
+}  // namespace keyvi::dictionary::fsa::internal
 
 #endif  //  KEYVI_DICTIONARY_FSA_INTERNAL_VALUE_STORE_PROPERTIES_H_

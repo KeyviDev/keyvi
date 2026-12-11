@@ -16,7 +16,14 @@
 // limitations under the License.
 //
 
+#include <cstdint>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+
 #include <boost/test/unit_test.hpp>
+
+#include "keyvi/dictionary/fsa/internal/value_store_properties.h"
 
 namespace keyvi {
 namespace dictionary {
@@ -26,6 +33,26 @@ namespace internal {
 BOOST_AUTO_TEST_SUITE(ValueStorePropertiesTest)
 
 BOOST_AUTO_TEST_CASE(property_tree_bwc) {}
+
+BOOST_AUTO_TEST_CASE(compression_property) {
+  auto read = [](const std::string& compression) {
+    std::stringstream stream;
+    const std::string json = R"({"size":"1","__compression":)" + compression + "}";
+    const uint32_t size = htobe32(json.size());
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+    stream.write(reinterpret_cast<const char*>(&size), sizeof(uint32_t));
+    stream << json << "x";  // payload of size 1
+    stream.seekg(0);
+    return ValueStoreProperties::FromJson(stream);
+  };
+
+  BOOST_CHECK(read(R"("zlib")").GetStatistics().find(R"("__compression":"zlib")") != std::string::npos);
+
+  // not a string: the file is corrupt
+  for (const char* invalid : {"42", "[]", "{}", "null", "true"}) {
+    BOOST_CHECK_THROW(read(invalid), std::invalid_argument);
+  }
+}
 
 BOOST_AUTO_TEST_SUITE_END()
 
