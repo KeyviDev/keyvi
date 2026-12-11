@@ -55,6 +55,11 @@ void init_keyvi_dictionary_compilers(const py::module_& module) {
 #define PARAMS_COMPRESSION                                                                                      \
   "- ``compression`` (str): Compression type: ``'zlib'``, ``'snappy'``, ``'zstd'``, or none (default: none).\n" \
   "- ``compression_threshold`` (int): Minimum value size in bytes to compress (default: 32).\n"
+#define PARAMS_JSON                                                                                           \
+  "- ``value_store_version`` (str): Format of the values: ``'1'`` (default) or ``'2'``. Version ``'2'`` is "  \
+  "smaller and requires a newer keyvi version to read, it compresses every value (``compression_threshold`` " \
+  "does not apply).\n"                                                                                        \
+  "- ``floating_point_precision`` (str): Set to ``'single'`` for 32-bit floats (default: double precision).\n"
 #define PARAMS_MERGER_COMMON                                                                      \
   "\n\nAccepted ``params``:\n\n"                                                                  \
   "- ``memory_limit`` (int): Memory limit in bytes (default: 1 GB). "                             \
@@ -153,9 +158,7 @@ void init_keyvi_dictionary_compilers(const py::module_& module) {
   CREATE_COMPILER(kd::IntDictionaryCompiler, "IntDictionaryCompiler",
                   "Compiler for creating a dictionary with integer values." PARAMS_COMMON);
   CREATE_COMPILER(kd::JsonDictionaryCompiler, "JsonDictionaryCompiler",
-                  "Compiler for creating a dictionary with JSON values." PARAMS_COMMON PARAMS_COMPRESSION
-                  "- ``floating_point_precision`` (str): Set to ``'single'`` for 32-bit floats "
-                  "(default: double precision).\n");
+                  "Compiler for creating a dictionary with JSON values." PARAMS_COMMON PARAMS_COMPRESSION PARAMS_JSON);
   CREATE_KEY_ONLY_COMPILER(kd::KeyOnlyDictionaryCompiler, "KeyOnlyDictionaryCompiler");
   CREATE_COMPILER(kd::StringDictionaryCompiler, "StringDictionaryCompiler",
                   "Compiler for creating a dictionary with string values." PARAMS_COMMON);
@@ -170,8 +173,7 @@ void init_keyvi_dictionary_compilers(const py::module_& module) {
   CREATE_SK_COMPILER(
       kd::SecondaryKeyJsonDictionaryCompiler, "SecondaryKeyJsonDictionaryCompiler",
       "Compiler for creating a secondary key dictionary with JSON values." PARAMS_COMMON PARAMS_COMPRESSION
-      "- ``floating_point_precision`` (str): Set to ``'single'`` for 32-bit floats "
-      "(default: double precision).\n");
+          PARAMS_JSON);
   CREATE_SK_COMPILER(kd::SecondaryKeyKeyOnlyDictionaryCompiler, "SecondaryKeyKeyOnlyDictionaryCompiler",
                      "Compiler for creating a secondary key dictionary with keys only (no values)." PARAMS_COMMON);
   CREATE_SK_COMPILER(kd::SecondaryKeyStringDictionaryCompiler, "SecondaryKeyStringDictionaryCompiler",
@@ -181,7 +183,8 @@ void init_keyvi_dictionary_compilers(const py::module_& module) {
   CREATE_MERGER(kd::IntDictionaryMerger, "IntDictionaryMerger",
                 "Merger for combining multiple integer dictionaries into one." PARAMS_MERGER_COMMON);
   CREATE_MERGER(kd::JsonDictionaryMerger, "JsonDictionaryMerger",
-                "Merger for combining multiple JSON dictionaries into one." PARAMS_MERGER_COMMON);
+                "Merger for combining multiple JSON dictionaries into one. All inputs must have the same format "
+                "(``value_store_version``), the merged dictionary has the format of the inputs." PARAMS_MERGER_COMMON);
   CREATE_MERGER(kd::KeyOnlyDictionaryMerger, "KeyOnlyDictionaryMerger",
                 "Merger for combining multiple key-only dictionaries into one." PARAMS_MERGER_COMMON);
   CREATE_MERGER(kd::StringDictionaryMerger, "StringDictionaryMerger",
@@ -202,4 +205,5 @@ void init_keyvi_dictionary_compilers(const py::module_& module) {
 #undef PARAMS_COMMON
 #undef PARAMS_COMPRESSION
 #undef PARAMS_MERGER_COMMON
+#undef PARAMS_JSON
 }
