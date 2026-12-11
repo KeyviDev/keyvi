@@ -35,6 +35,7 @@
 #include <ostream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "rapidjson/document.h"
@@ -50,6 +51,9 @@
 namespace keyvi::dictionary::fsa::internal {
 
 static constexpr const char* COMPRESSION_PROPERTY = "__compression";
+// bytes (hex encoded) removed from the start of every compressed value, e.g. the zstd magic number,
+// prepend them to decode a value with a standard decoder
+static constexpr const char* COMPRESSION_PREFIX_PROPERTY = "__compression_prefix";
 static constexpr const char* SIZE_PROPERTY = "size";
 static constexpr const char* UNIQUE_VALUES_PROPERTY = "unique_values";
 static constexpr const char* VALUES_PROPERTY = "values";
@@ -60,12 +64,14 @@ class ValueStoreProperties final {
 
   // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   ValueStoreProperties(const size_t offset, const size_t size, const size_t number_of_values,
-                       const size_t number_of_unique_values, std::string compression)
+                       const size_t number_of_unique_values, std::string compression,
+                       std::string compression_prefix = {})
       : offset_(offset),
         size_(size),
         number_of_values_(number_of_values),
         number_of_unique_values_(number_of_unique_values),
-        compression_(std::move(compression)) {}
+        compression_(std::move(compression)),
+        compression_prefix_(std::move(compression_prefix)) {}
 
   [[nodiscard]] size_t GetSize() const { return size_; }
 
@@ -74,6 +80,11 @@ class ValueStoreProperties final {
   [[nodiscard]] size_t GetNumberOfValues() const { return number_of_values_; }
 
   [[nodiscard]] size_t GetNumberOfUniqueValues() const { return number_of_unique_values_; }
+
+  [[nodiscard]] const std::string& GetCompression() const { return compression_; }
+
+  /** Bytes removed from the start of every compressed value (raw bytes, not hex), empty if none. */
+  [[nodiscard]] const std::string& GetCompressionPrefix() const { return compression_prefix_; }
 
   [[nodiscard]] std::string GetStatistics() const {
     rapidjson::StringBuffer string_buffer;
@@ -98,6 +109,10 @@ class ValueStoreProperties final {
     if (!compression_.empty()) {
       writer->Key(COMPRESSION_PROPERTY);
       writer->String(compression_);
+    }
+    if (!compression_prefix_.empty()) {
+      writer->Key(COMPRESSION_PREFIX_PROPERTY);
+      writer->String(ToHex(compression_prefix_));
     }
     writer->EndObject();
   }
@@ -124,6 +139,10 @@ class ValueStoreProperties final {
       if (!compression_.empty()) {
         writer.Key(COMPRESSION_PROPERTY);
         writer.String(compression_);
+      }
+      if (!compression_prefix_.empty()) {
+        writer.Key(COMPRESSION_PREFIX_PROPERTY);
+        writer.String(ToHex(compression_prefix_));
       }
       writer.EndObject();
     }
@@ -163,7 +182,30 @@ class ValueStoreProperties final {
       compression = compression_member->value.GetString();
     }
 
-    return {offset, size, number_of_values, number_of_unique_values, compression};
+    std::string compression_prefix;
+    const auto compression_prefix_member = value_store_properties.FindMember(COMPRESSION_PREFIX_PROPERTY);
+    if (compression_prefix_member != value_store_properties.MemberEnd()) {
+      if (!compression_prefix_member->value.IsString()) {
+        throw std::invalid_argument("file is corrupt: invalid compression prefix property");
+      }
+      compression_prefix = FromHex(compression_prefix_member->value.GetString());
+    }
+
+    return {
+        offset, size, number_of_values, number_of_unique_values, std::move(compression), std::move(compression_prefix)};
+  }
+
+  /** Hex representation of bytes (lower case), e.g. of the compression prefix */
+  static std::string ToHex(const std::string& bytes) {
+    static constexpr std::string_view digits = "0123456789abcdef";
+    std::string hex;
+    hex.reserve(bytes.size() * 2);
+    for (const char byte : bytes) {
+      const unsigned int value = static_cast<unsigned char>(byte);
+      hex.push_back(digits[value >> 4U]);
+      hex.push_back(digits[value & 0xfU]);
+    }
+    return hex;
   }
 
  private:
@@ -172,6 +214,32 @@ class ValueStoreProperties final {
   size_t number_of_values_ = 0;
   size_t number_of_unique_values_ = 0;
   std::string compression_;
+  std::string compression_prefix_;
+
+  static std::string FromHex(const std::string& hex) {
+    auto nibble = [&hex](const char digit) -> unsigned int {
+      if (digit >= '0' && digit <= '9') {
+        return static_cast<unsigned int>(digit - '0');
+      }
+      if (digit >= 'a' && digit <= 'f') {
+        return static_cast<unsigned int>(digit - 'a' + 10);
+      }
+      if (digit >= 'A' && digit <= 'F') {
+        return static_cast<unsigned int>(digit - 'A' + 10);
+      }
+      throw std::invalid_argument("invalid hex string: " + hex);
+    };
+
+    if (hex.size() % 2 != 0) {
+      throw std::invalid_argument("invalid hex string: " + hex);
+    }
+    std::string bytes;
+    bytes.reserve(hex.size() / 2);
+    for (size_t i = 0; i < hex.size(); i += 2) {
+      bytes.push_back(static_cast<char>((nibble(hex[i]) << 4U) | nibble(hex[i + 1])));
+    }
+    return bytes;
+  }
 };
 
 }  // namespace keyvi::dictionary::fsa::internal
