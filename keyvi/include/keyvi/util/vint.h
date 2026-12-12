@@ -255,6 +255,74 @@ inline const char* decodeVarIntString(const char* input, size_t* length_ptr) {
   return input + i + 1;
 }
 
+/**
+ * Encode variable length integer with a flag: the 1st byte holds the flag (highest bit), the next byte flag and the
+ * lowest 6 bits of the value, the remaining bits are encoded like encodeVarInt.
+ * @param value the integer
+ * @param flag the flag
+ * @param output the buffer to write to
+ * @param written_bytes number of bytes written
+ */
+template <typename int_t = uint64_t, typename buffer_t>
+void encodeFlaggedVarInt(int_t value, const bool flag, buffer_t* output, size_t* written_bytes) {
+  auto first_byte = static_cast<uint8_t>(value & 63U);
+  if (flag) {
+    first_byte |= 128U;
+  }
+  value >>= 6U;
+  if (value == 0) {
+    output->push_back(first_byte);
+    *written_bytes = 1;
+    return;
+  }
+  // |64: Set the next byte flag
+  output->push_back(static_cast<uint8_t>(first_byte | 64U));
+  encodeVarInt(value, output, written_bytes);
+  ++*written_bytes;
+}
+
+/**
+ * Encode variable length integer with a flag, see above
+ * @param value the integer
+ * @param flag the flag
+ * @param output the buffer to write to
+ */
+template <typename int_t = uint64_t, typename buffer_t>
+void encodeFlaggedVarInt(int_t value, const bool flag, buffer_t* output) {
+  size_t written_bytes = 0;
+  encodeFlaggedVarInt(value, flag, output, &written_bytes);
+}
+
+/**
+ * Decodes a variable length integer with a flag, see encodeFlaggedVarInt
+ * @param input the encoded integer
+ * @param value_ptr the decoded integer
+ * @param flag_ptr the decoded flag
+ * @return pointer to the 1st byte after the encoded integer
+ */
+inline const char* decodeFlaggedVarIntString(const char* input, size_t* value_ptr, bool* flag_ptr) {
+  // NOLINTBEGIN(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+  const auto* bytes = reinterpret_cast<const uint8_t*>(input);  // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast)
+  *flag_ptr = (bytes[0] & 128U) != 0;
+  size_t value = bytes[0] & 63U;
+  size_t length = 1;
+
+  // If the next-byte flag is set
+  if ((bytes[0] & 64U) != 0) {
+    for (size_t shift = 6;; shift += 7) {
+      const uint8_t byte = bytes[length++];
+      value |= static_cast<size_t>(byte & 127U) << shift;
+      if ((byte & 128U) == 0) {
+        break;
+      }
+    }
+  }
+
+  *value_ptr = value;
+  return input + length;
+  // NOLINTEND(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+}
+
 } /* namespace util */
 } /* namespace keyvi */
 #endif  // KEYVI_UTIL_VINT_H_

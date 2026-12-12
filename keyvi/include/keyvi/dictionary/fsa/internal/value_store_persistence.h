@@ -28,6 +28,7 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <string>
 
 #include "keyvi/util/hash.h"
 #include "keyvi/util/vint.h"
@@ -134,6 +135,52 @@ struct RawPointerForCompare final {
  private:
   const char* value_;
   size_t value_size_;
+  PersistenceT* persistence_;
+  HashCodeTypeT hashcode_;
+};
+
+/**
+ * Comparison for value stores with a flagged length prefix (see keyvi::util::encodeFlaggedVarInt), the flag is part of
+ * the value: values with the same bytes but a different flag are different.
+ */
+template <class PersistenceT, class HashCodeTypeT = int32_t>
+struct RawPointerForCompareFlagged final {
+ public:
+  RawPointerForCompareFlagged(const char* value, size_t value_size, bool flag, PersistenceT* persistence)
+      : value_(value),
+        value_size_(value_size),
+        persistence_(persistence),
+        hashcode_(static_cast<HashCodeTypeT>(keyvi::util::HashBytes(value, value_size))) {
+    keyvi::util::encodeFlaggedVarInt(value_size, flag, &length_prefix_);
+    TRACE("hashcode %lld", static_cast<long long>(hashcode_));  // NOLINT(runtime/int)
+  }
+
+  HashCodeTypeT GetHashcode() const { return hashcode_; }
+
+  bool operator==(const RawPointer<HashCodeTypeT>& stored) const {
+    TRACE("check equality, 1st hashcode");
+
+    // First filter - check if hash code  is the same
+    if (stored.GetHashcode() != hashcode_) {
+      return false;
+    }
+
+    TRACE("check equality, 2nd length");
+    // the length is only known if below the maximum, if not, comparing the length prefix compares the length
+    if (stored.GetLength() < std::numeric_limits<uint16_t>::max() && stored.GetLength() != value_size_) {
+      return false;
+    }
+
+    TRACE("check equality, 3rd buffer %d %d", stored.GetOffset(), value_size_);
+    // compare the length prefix (length and flag), then the value
+    return persistence_->Compare(stored.GetOffset(), length_prefix_.data(), length_prefix_.size()) &&
+           persistence_->Compare(stored.GetOffset() + length_prefix_.size(), value_, value_size_);
+  }
+
+ private:
+  const char* value_;
+  size_t value_size_;
+  std::string length_prefix_;
   PersistenceT* persistence_;
   HashCodeTypeT hashcode_;
 };
