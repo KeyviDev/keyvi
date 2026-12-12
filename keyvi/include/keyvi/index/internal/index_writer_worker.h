@@ -36,6 +36,7 @@
 #include <list>
 #include <memory>
 #include <mutex>  //NOLINT
+#include <stdexcept>
 #include <string>
 #include <thread>  //NOLINT
 #include <utility>
@@ -51,6 +52,8 @@
 
 #include "keyvi/dictionary/dictionary_index_compiler.h"
 #include "keyvi/dictionary/dictionary_types.h"
+#include "keyvi/dictionary/fsa/internal/value_store_types.h"
+#include "keyvi/dictionary/json_dictionary_compiler_common.h"
 #include "keyvi/index/constants.h"
 #include "keyvi/index/internal/index_settings.h"
 #include "keyvi/index/internal/merge_job.h"
@@ -69,6 +72,9 @@ namespace internal {
 
 class IndexWriterWorker final {
   using compiler_t = std::shared_ptr<dictionary::JsonDictionaryIndexCompiler>;
+  // the format of the segments, only an index of this format can be opened
+  static constexpr dictionary::fsa::internal::value_store_t kSegmentValueStoreType =
+      dictionary::JsonDictionaryIndexCompiler::GetValueStoreType();
   struct IndexPayload {
     explicit IndexPayload(const std::string& index_directory, const keyvi::util::parameters_t& params)
         : external_process_ctx_(),
@@ -417,6 +423,23 @@ class IndexWriterWorker final {
 
     TRACE("index_toc loaded");
 
+    // an index without value store version has been created before JSON_V2 was available
+    dictionary::fsa::internal::value_store_t value_store_type = dictionary::fsa::internal::value_store_t::JSON;
+    const auto version = index_toc.FindMember(std::string(dictionary::VALUE_STORE_VERSION_KEY));
+    if (version != index_toc.MemberEnd()) {
+      try {
+        value_store_type =
+            dictionary::JsonFormatFromVersion(version->value.IsString() ? version->value.GetString() : "");
+      } catch (const std::invalid_argument& e) {
+        throw std::invalid_argument(std::string("index toc is corrupt: ") + e.what());
+      }
+    }
+    if (value_store_type != kSegmentValueStoreType) {
+      throw std::invalid_argument("index has value store version " + dictionary::JsonFormatVersion(value_store_type) +
+                                  ", this keyvi version supports value store version " +
+                                  dictionary::JsonFormatVersion(kSegmentValueStoreType));
+    }
+
     TRACE("reading segments");
 
     for (const auto& e : index_toc["files"].GetArray()) {
@@ -497,6 +520,8 @@ class IndexWriterWorker final {
       TRACE("Number of segments: %ld", payload->segments_->size());
 
       writer.StartObject();
+      writer.Key(std::string(dictionary::VALUE_STORE_VERSION_KEY));
+      writer.String(dictionary::JsonFormatVersion(kSegmentValueStoreType));
       writer.Key("files");
       writer.StartArray();
       for (const auto& s : *(payload->segments_)) {

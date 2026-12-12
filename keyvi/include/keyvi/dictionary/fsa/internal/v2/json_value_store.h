@@ -1,0 +1,614 @@
+/* keyvi - A key value store.
+ *
+ * Copyright 2026 Hendrik Muhs<hendrik.muhs@gmail.com>
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/*
+ * v2/json_value_store.h
+ *
+ * Value store for JSON values (value store type JSON_V2), the successor of v1::JsonValueStore (based on
+ * v1/json_value_store.h).
+ */
+
+#ifndef KEYVI_DICTIONARY_FSA_INTERNAL_V2_JSON_VALUE_STORE_H_
+#define KEYVI_DICTIONARY_FSA_INTERNAL_V2_JSON_VALUE_STORE_H_
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <ostream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "keyvi/dictionary/fsa/internal/intrinsics.h"
+#ifdef KEYVI_SSE42
+#define RAPIDJSON_SSE42
+#endif
+
+#include <boost/filesystem/operations.hpp>
+#include <boost/filesystem/path.hpp>
+#include <boost/functional/hash.hpp>
+#include <boost/interprocess/file_mapping.hpp>
+#include <boost/interprocess/mapped_region.hpp>
+
+#include "keyvi/compression/compression_algorithm.h"
+#include "keyvi/compression/compression_selector.h"
+#include "keyvi/compression/compression_strategy.h"
+#include "keyvi/compression/zlib_compression_strategy.h"
+#include "keyvi/compression/zstd_compression_strategy.h"
+#include "keyvi/dictionary/dictionary_properties.h"
+#include "keyvi/dictionary/fsa/internal/constants.h"
+#include "keyvi/dictionary/fsa/internal/ivalue_store.h"
+#include "keyvi/dictionary/fsa/internal/lru_generation_cache.h"
+#include "keyvi/dictionary/fsa/internal/memory_map_flags.h"
+#include "keyvi/dictionary/fsa/internal/memory_map_manager.h"
+#include "keyvi/dictionary/fsa/internal/value_store_append_merge.h"
+#include "keyvi/dictionary/fsa/internal/value_store_persistence.h"
+#include "keyvi/dictionary/fsa/internal/value_store_properties.h"
+#include "keyvi/dictionary/fsa/internal/value_store_types.h"
+#include "keyvi/dictionary/loading_strategy.h"
+#include "keyvi/util/configuration.h"
+#include "keyvi/util/json_value.h"
+#include "keyvi/util/msgpack_util.h"
+#include "keyvi/util/vint.h"
+#include "msgpack.hpp"
+
+// #define ENABLE_TRACING
+#include "keyvi/dictionary/util/trace.h"
+
+namespace keyvi::dictionary::fsa::internal::v2 {
+
+/**
+ * JsonValueStore stores the compression once for all values, so values are stored without the framing of the
+ * compression format. The value store properties contain the user facing name of the compression:
+ *
+ * - "zlib": raw deflate (ZLIB_DEFLATE), no zlib header and checksum
+ * - "zstd": zstd without the magic number (ZSTD_MAGICLESS), the magic number is stored once as compression prefix
+ *   (see ValueStoreProperties::GetCompressionPrefix)
+ */
+static constexpr std::string_view ZLIB_COMPRESSION_NAME = "zlib";
+static constexpr std::string_view ZSTD_COMPRESSION_NAME = "zstd";
+
+// value store type JSON_V2 requires file version 4, older readers fail on the version check instead of the type
+static constexpr uint64_t FILE_VERSION_MIN = 4;
+
+/** Maps the stored compression name of JsonValueStore to the compression algorithm of the stored values. */
+inline compression::CompressionAlgorithm CompressionAlgorithmFromName(const std::string& name) {
+  if (name == ZLIB_COMPRESSION_NAME) {
+    return compression::CompressionAlgorithm::ZLIB_DEFLATE;
+  }
+  if (name == ZSTD_COMPRESSION_NAME) {
+    return compression::CompressionAlgorithm::ZSTD_MAGICLESS;
+  }
+
+  const compression::CompressionAlgorithm algorithm = compression::compression_algorithm_by_name(name);
+  // internal names, not part of the format
+  if (algorithm == compression::CompressionAlgorithm::ZLIB_DEFLATE ||
+      algorithm == compression::CompressionAlgorithm::ZSTD_MAGICLESS) {
+    throw std::invalid_argument("invalid compression for JsonValueStore: " + name);
+  }
+  if (algorithm == compression::CompressionAlgorithm::ZSTD_DICT_COMPRESSION) {
+    throw std::invalid_argument("compression " + name + " is not supported by JsonValueStore");
+  }
+  return algorithm;
+}
+
+/**
+ * Creates the compressor for JsonValueStore by its user facing name (e.g. "zlib", "zstd").
+ *
+ * @param name the compression name as given by the user
+ * @param stored_name the name to store in the value store properties
+ */
+inline compression::compression_strategy_t CreateCompressor(const std::string& name, std::string* stored_name) {
+  compression::compression_strategy_t compressor(compression::compression_strategy(name));
+  *stored_name = compressor->name();
+
+  // the compression is stored once for all values, so the format's own framing is not needed:
+  // zlib: header and checksum, zstd: magic number (stored as compression prefix)
+  if (*stored_name == ZLIB_COMPRESSION_NAME) {
+    return std::make_unique<compression::ZlibDeflateCompressionStrategy>();
+  }
+  if (*stored_name == ZSTD_COMPRESSION_NAME) {
+    return std::make_unique<compression::ZstdMagiclessCompressionStrategy>();
+  }
+  return compressor;
+}
+
+class JsonValueStoreBase {
+ public:
+  using value_t = std::string;
+  static const std::string no_value;
+  static const bool inner_weight = false;
+
+  JsonValueStoreBase() = default;
+  ~JsonValueStoreBase() = default;
+
+  JsonValueStoreBase& operator=(JsonValueStoreBase const&) = delete;
+  JsonValueStoreBase(const JsonValueStoreBase& that) = delete;
+  JsonValueStoreBase& operator=(JsonValueStoreBase&&) = delete;
+  JsonValueStoreBase(JsonValueStoreBase&&) = delete;
+
+  [[nodiscard]] static uint32_t GetWeightValue(const value_t& /* value */) { return 0; }
+
+  static uint32_t GetMergeWeight(uint64_t /* fsa_value */) { return 0; }
+
+  static uint64_t AddValue(const value_t& /* value */, bool* /* no_minimization */) { return 0; }
+
+  static value_store_t GetValueStoreType() { return value_store_t::JSON_V2; }
+
+ protected:
+  size_t number_of_values_ = 0;
+  size_t number_of_unique_values_ = 0;
+  size_t values_buffer_size_ = 0;
+
+  // compression used by all input files when merging, all inputs must use the same one
+  std::string compression_;
+  std::string compression_prefix_;
+  bool compression_set_ = false;
+
+  /**
+   * Register the compression of an input file for merging, throws if it differs from
+   * the compression of the files registered before.
+   */
+  void CheckCompression(const std::string& file_name, const ValueStoreProperties& properties) {
+    // files without a compression property are uncompressed
+    const std::string compression = properties.GetCompression().empty() ? "raw" : properties.GetCompression();
+
+    if (!compression_set_) {
+      compression_ = compression;
+      compression_prefix_ = properties.GetCompressionPrefix();
+      compression_set_ = true;
+      return;
+    }
+
+    if (compression != compression_ || properties.GetCompressionPrefix() != compression_prefix_) {
+      // same name: the prefixes differ, show them
+      const bool show_prefix = compression == compression_;
+      throw std::invalid_argument("Dictionaries must use the same compression, " + file_name + " uses " +
+                                  DescribeCompression(compression, properties.GetCompressionPrefix(), show_prefix) +
+                                  ", expected " + DescribeCompression(compression_, compression_prefix_, show_prefix));
+    }
+  }
+
+  static std::string DescribeCompression(const std::string& compression, const std::string& prefix,
+                                         const bool show_prefix) {
+    if (!show_prefix) {
+      return compression;
+    }
+    return compression + " (prefix " + (prefix.empty() ? "none" : ValueStoreProperties::ToHex(prefix)) + ")";
+  }
+};
+
+class JsonValueStoreMinimizationBase : public JsonValueStoreBase {
+ public:
+  explicit JsonValueStoreMinimizationBase(const keyvi::util::parameters_t& parameters)
+      // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-array-to-pointer-decay,hicpp-no-array-decay)
+      : hash_(keyvi::util::mapGetMemory(parameters, MEMORY_LIMIT_KEY, DEFAULT_MEMORY_LIMIT_VALUE_STORE)) {
+    temporary_directory_ = keyvi::util::mapGetTemporaryPath(parameters);
+
+    temporary_directory_ /= boost::filesystem::unique_path("dictionary-fsa-json_value_store_v2-%%%%-%%%%-%%%%-%%%%");
+    boost::filesystem::create_directory(temporary_directory_);
+    // use memory limit as an indicator for the external memory chunksize
+    const size_t external_memory_chunk_size =
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-array-to-pointer-decay,hicpp-no-array-decay)
+        keyvi::util::mapGetMemory(parameters, MEMORY_LIMIT_KEY, DEFAULT_MEMORY_LIMIT_VALUE_STORE);
+
+    TRACE("External Memory chunk size: %d", external_memory_chunk_size);
+
+    values_extern_ =
+        std::make_unique<MemoryMapManager>(external_memory_chunk_size, temporary_directory_, "json_values_filebuffer");
+  }
+
+  ~JsonValueStoreMinimizationBase() { boost::filesystem::remove_all(temporary_directory_); }
+
+  JsonValueStoreMinimizationBase& operator=(JsonValueStoreMinimizationBase const&) = delete;
+  JsonValueStoreMinimizationBase(const JsonValueStoreMinimizationBase& that) = delete;
+  JsonValueStoreMinimizationBase& operator=(JsonValueStoreMinimizationBase&&) = delete;
+  JsonValueStoreMinimizationBase(JsonValueStoreMinimizationBase&&) = delete;
+
+  /**
+   * Close the value store, so no more updates;
+   */
+  void CloseFeeding() {
+    values_extern_->Persist();
+    // free up memory from hashtable
+    hash_.Clear();
+  }
+
+ protected:
+  boost::filesystem::path temporary_directory_;
+  std::unique_ptr<MemoryMapManager> values_extern_;
+  LeastRecentlyUsedGenerationsCache<RawPointer<>> hash_;
+};
+
+/**
+ * Value store where the value is a json object.
+ */
+class JsonValueStore final : public JsonValueStoreMinimizationBase {
+ public:
+  explicit JsonValueStore(const keyvi::util::parameters_t& parameters = keyvi::util::parameters_t())
+      : JsonValueStoreMinimizationBase(parameters) {
+    // NOLINTBEGIN(cppcoreguidelines-pro-bounds-array-to-pointer-decay,hicpp-no-array-decay)
+    const auto compressor = keyvi::util::mapGet<std::string>(parameters, COMPRESSION_KEY, {});
+    minimize_ = keyvi::util::mapGetBool(parameters, MINIMIZATION_KEY, true);
+    const auto float_mode = keyvi::util::mapGet<std::string>(parameters, SINGLE_PRECISION_FLOAT_KEY, {});
+    // NOLINTEND(cppcoreguidelines-pro-bounds-array-to-pointer-decay,hicpp-no-array-decay)
+
+    if (float_mode == "single") {
+      single_precision_float_ = true;
+    }
+
+    // stored with the user facing name, see CompressionAlgorithmFromName
+    compressor_ = CreateCompressor(compressor, &compression_name_);
+  }
+
+  /**
+   * Simple implementation of a value store for json values:
+   * every value is encoded as msgpack and compressed with the single configured compressor.
+   *
+   * The compression is stored once in the value store properties, values are stored without
+   * the compression code prefix.
+   */
+  uint64_t AddValue(const value_t& value, bool* no_minimization) {
+    msgpack_buffer_.clear();
+    keyvi::util::JsonStringToMsgPack(value, &msgpack_buffer_, single_precision_float_);
+    compressor_->Compress(&string_buffer_, msgpack_buffer_.data(), msgpack_buffer_.size());
+
+    ++number_of_values_;
+
+    if (!minimize_) {
+      TRACE("Minimization is turned off.");
+      *no_minimization = true;
+      return CreateNewValue();
+    }
+
+    const RawPointerForCompare<MemoryMapManager> stp(string_buffer_.data(), string_buffer_.size(),
+                                                     values_extern_.get());
+    const RawPointer<> existing = hash_.Get(stp);
+
+    if (!existing.IsEmpty()) {
+      // found the same value again, minimize
+      TRACE("Minimized value");
+      return existing.GetOffset();
+    }  // else persist string value
+
+    *no_minimization = true;
+    TRACE("New unique value");
+    ++number_of_unique_values_;
+
+    const uint64_t offset = CreateNewValue();
+
+    TRACE("add value to hash at %d, length %d", offset, string_buffer_.size());
+    hash_.Add(RawPointer<>(offset, stp.GetHashcode(), string_buffer_.size()));
+
+    return offset;
+  }
+
+  void Write(std::ostream& stream) {
+    const ValueStoreProperties properties(0, values_buffer_size_, number_of_values_, number_of_unique_values_,
+                                          compression_name_, compressor_->GetFramePrefix());
+
+    properties.WriteAsJsonV2(stream);
+    TRACE("Wrote JSON header, stream at %d", stream.tellp());
+
+    values_extern_->Write(stream, values_buffer_size_);
+  }
+
+  [[nodiscard]] uint64_t GetFileVersionMin() const {
+    return std::max(FILE_VERSION_MIN, compressor_->GetFileVersionMin());
+  }
+
+ private:
+  // the one and only compressor used for all values
+  std::unique_ptr<compression::CompressionStrategy> compressor_;
+  // the name of the compression stored in the value store properties
+  std::string compression_name_;
+  bool single_precision_float_ = false;
+  bool minimize_ = true;
+
+  compression::buffer_t string_buffer_;
+  msgpack::sbuffer msgpack_buffer_;
+
+  uint64_t CreateNewValue() {
+    const auto offset = static_cast<uint64_t>(values_buffer_size_);
+    size_t length = 0;
+
+    keyvi::util::encodeVarInt(string_buffer_.size(), values_extern_.get(), &length);
+    values_buffer_size_ += length;
+    values_extern_->Append(string_buffer_.data(), string_buffer_.size());
+    values_buffer_size_ += string_buffer_.size();
+
+    return offset;
+  }
+};
+
+/**
+ * Merger for JsonValueStore, all inputs must be of type JSON_V2 and use the same compression.
+ */
+class JsonValueStoreMerge final : public JsonValueStoreMinimizationBase {
+ public:
+  explicit JsonValueStoreMerge(const keyvi::util::parameters_t& parameters = keyvi::util::parameters_t())
+      : JsonValueStoreMinimizationBase(parameters) {}
+  explicit JsonValueStoreMerge(const std::vector<std::string>& inputFiles,
+                               const keyvi::util::parameters_t& parameters = keyvi::util::parameters_t())
+      : JsonValueStoreMinimizationBase(parameters) {
+    for (const auto& file_name : inputFiles) {
+      const DictionaryProperties dictionary_properties = DictionaryProperties::FromFile(file_name);
+      CheckCompression(file_name, dictionary_properties.GetValueStoreProperties());
+      file_version_min_ = std::max(file_version_min_, dictionary_properties.GetVersion());
+    }
+  }
+
+  uint64_t AddValueMerge(const char* payload, uint64_t fsa_value, bool* no_minimization) {
+    ++number_of_values_;
+    size_t buffer_size = 0;
+
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+    const char* full_buf = payload + fsa_value;
+    const char* buf_ptr = keyvi::util::decodeVarIntString(full_buf, &buffer_size);
+
+    const RawPointerForCompare<MemoryMapManager> stp(buf_ptr, buffer_size, values_extern_.get());
+    const RawPointer<> existing = hash_.Get(stp);
+
+    if (!existing.IsEmpty()) {
+      // found the same value again, minimize
+      TRACE("Minimized value");
+      return existing.GetOffset();
+    }  // else persist string value
+
+    *no_minimization = true;
+    TRACE("New unique value");
+    ++number_of_unique_values_;
+
+    const auto offset = static_cast<uint64_t>(values_buffer_size_);
+    const size_t full_buf_size = (buf_ptr - full_buf) + buffer_size;
+
+    values_extern_->Append(full_buf, full_buf_size);
+    values_buffer_size_ += full_buf_size;
+
+    hash_.Add(RawPointer<>(offset, stp.GetHashcode(), buffer_size));
+
+    return offset;
+  }
+
+  void Write(std::ostream& stream) {
+    const ValueStoreProperties properties(0, values_buffer_size_, number_of_values_, number_of_unique_values_,
+                                          compression_, compression_prefix_);
+
+    properties.WriteAsJsonV2(stream);
+    TRACE("Wrote JSON header, stream at %d", stream.tellp());
+
+    values_extern_->Write(stream, values_buffer_size_);
+  }
+
+  [[nodiscard]] uint64_t GetFileVersionMin() const { return file_version_min_; }
+
+ private:
+  uint64_t file_version_min_ = FILE_VERSION_MIN;
+};
+
+class JsonValueStoreAppendMerge final : public JsonValueStoreBase {
+ public:
+  explicit JsonValueStoreAppendMerge(const keyvi::util::parameters_t& /* parameters */ = keyvi::util::parameters_t()) {}
+
+  explicit JsonValueStoreAppendMerge(const std::vector<std::string>& inputFiles,
+                                     const keyvi::util::parameters_t& /* parameters */ = keyvi::util::parameters_t())
+      : input_files_(inputFiles) {
+    for (const auto& file_name : inputFiles) {
+      properties_.push_back(DictionaryProperties::FromFile(file_name));
+      CheckCompression(file_name, properties_.back().GetValueStoreProperties());
+
+      offsets_.push_back(values_buffer_size_);
+      number_of_values_ += properties_.back().GetValueStoreProperties().GetNumberOfValues();
+      number_of_unique_values_ += properties_.back().GetValueStoreProperties().GetNumberOfUniqueValues();
+      values_buffer_size_ += properties_.back().GetValueStoreProperties().GetSize();
+      file_version_min_ = std::max(file_version_min_, properties_.back().GetVersion());
+    }
+  }
+
+  [[nodiscard]] uint64_t AddValueAppendMerge(size_t fileIndex, uint64_t oldIndex) const {
+    return offsets_[fileIndex] + oldIndex;
+  }
+
+  void CloseFeeding() {}
+
+  void Write(std::ostream& stream) {
+    const ValueStoreProperties properties(0, values_buffer_size_, number_of_values_, number_of_unique_values_,
+                                          compression_, compression_prefix_);
+
+    properties.WriteAsJsonV2(stream);
+    TRACE("Wrote JSON header, stream at %d", stream.tellp());
+
+    for (size_t i = 0; i < input_files_.size(); ++i) {
+      CopyValueStorePayload(input_files_[i], properties_[i].GetValueStoreProperties(), &stream);
+    }
+  }
+
+  [[nodiscard]] uint64_t GetFileVersionMin() const { return file_version_min_; }
+
+ private:
+  std::vector<std::string> input_files_;
+  std::vector<DictionaryProperties> properties_;
+  std::vector<size_t> offsets_;
+  uint64_t file_version_min_ = FILE_VERSION_MIN;
+};
+
+class JsonValueStoreReader final : public IValueStoreReader {
+ public:
+  using IValueStoreReader::IValueStoreReader;
+
+  JsonValueStoreReader(boost::interprocess::file_mapping* file_mapping, const ValueStoreProperties& properties,
+                       loading_strategy_types loading_strategy = loading_strategy_types::lazy)
+      : IValueStoreReader(file_mapping, properties),
+        compression_algorithm_(CompressionAlgorithmFromName(properties.GetCompression())),
+        decompressor_(compression::decompressor_by_code(compression_algorithm_)),
+        compression_prefix_(properties.GetCompressionPrefix()) {
+    TRACE("JsonValueStoreReader construct");
+
+    if (!compression_prefix_.empty()) {
+      if (compression_algorithm_ != compression::CompressionAlgorithm::ZSTD_MAGICLESS) {
+        throw std::invalid_argument("unsupported compression prefix for compression " + properties.GetCompression());
+      }
+      // shortcut: the prefix is the zstd1 magic number, the magicless decoder can be used directly,
+      // otherwise (e.g. a different frame format) prepend the stored prefix and use a standard zstd decoder
+      decompress_with_prefix_ = compression_prefix_ != compression::ZstdMagiclessCompressionStrategy::FramePrefix();
+    }
+
+    const boost::interprocess::map_options_t map_options =
+        internal::MemoryMapFlags::ValuesGetMemoryMapOptions(loading_strategy);
+
+    strings_region_ = std::make_unique<boost::interprocess::mapped_region>(
+        *file_mapping, boost::interprocess::read_only,
+        static_cast<boost::interprocess::offset_t>(properties.GetOffset()), properties.GetSize(), nullptr, map_options);
+
+    const auto advise = internal::MemoryMapFlags::ValuesGetMemoryMapAdvices(loading_strategy);
+
+    strings_region_->advise(advise);
+
+    strings_ = static_cast<const char*>(strings_region_->get_address());
+  }
+
+  [[nodiscard]] value_store_t GetValueStoreType() const override { return value_store_t::JSON_V2; }
+
+  [[nodiscard]] attributes_t GetValueAsAttributeVector(uint64_t fsa_value) const override {
+    attributes_t attributes(new attributes_raw_t());
+
+    (*attributes)["value"] = GetRawValueAsString(fsa_value);
+    return attributes;
+  }
+
+  /**
+   * Returns the value in the same format as JsonValueStore: prefixed with the compression code,
+   * so that it can be decoded without knowing the value store (e.g. by Match).
+   *
+   * Raw values are passed around (e.g. serialized matches), for zstd a standard zstd value is returned,
+   * which can be decoded by older versions, too.
+   */
+  [[nodiscard]] std::string GetRawValueAsString(uint64_t fsa_value) const override {
+    size_t value_size = 0;
+    const char* value_ptr = keyvi::util::decodeVarIntString(
+        strings_ + fsa_value, &value_size);  // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+
+    std::string raw_value;
+    if (compression_algorithm_ == compression::CompressionAlgorithm::ZSTD_MAGICLESS) {
+      // complete the zstd frame with the prefix
+      const std::string& prefix = ZstdFramePrefix();
+      raw_value.reserve(value_size + prefix.size() + 1);
+      raw_value.push_back(static_cast<char>(compression::CompressionAlgorithm::ZSTD_COMPRESSION));
+      raw_value.append(prefix);
+    } else {
+      raw_value.reserve(value_size + 1);
+      raw_value.push_back(static_cast<char>(compression_algorithm_));
+    }
+    raw_value.append(value_ptr, value_size);
+    return raw_value;
+  }
+
+  [[nodiscard]] std::string GetMsgPackedValueAsString(
+      uint64_t fsa_value, const compression::CompressionAlgorithm compression_algorithm =
+                              compression::CompressionAlgorithm::NO_COMPRESSION) const override {
+    size_t value_size = 0;
+    const char* value_ptr = keyvi::util::decodeVarIntString(
+        strings_ + fsa_value, &value_size);  // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+
+    if (compression_algorithm == compression_algorithm_ && !decompress_with_prefix_) {
+      return {value_ptr, value_size};
+    }
+
+    // a complete zstd frame: prepend the prefix, no need to recompress
+    if (compression_algorithm == compression::CompressionAlgorithm::ZSTD_COMPRESSION &&
+        compression_algorithm_ == compression::CompressionAlgorithm::ZSTD_MAGICLESS) {
+      const std::string& prefix = ZstdFramePrefix();
+      std::string frame;
+      frame.reserve(prefix.size() + value_size);
+      frame.append(prefix).append(value_ptr, value_size);
+      return frame;
+    }
+
+    // stored uncompressed: compress directly from the mapped value, no need for an intermediate copy
+    if (compression_algorithm_ == compression::CompressionAlgorithm::NO_COMPRESSION) {
+      return compression::cached_compression_strategy_by_code(compression_algorithm)->Compress(value_ptr, value_size);
+    }
+
+    // not const: allows to move (or elide) it on return
+    std::string msgpacked_value = Decompress(value_ptr, value_size);
+
+    if (compression_algorithm == compression::CompressionAlgorithm::NO_COMPRESSION) {
+      return msgpacked_value;
+    }
+
+    // recompress
+    return compression::cached_compression_strategy_by_code(compression_algorithm)->Compress(msgpacked_value);
+  }
+
+  [[nodiscard]] std::string GetValueAsString(uint64_t fsa_value) const override {
+    TRACE("JsonValueStoreReader GetValueAsString");
+    size_t value_size = 0;
+    const char* value_ptr = keyvi::util::decodeVarIntString(
+        strings_ + fsa_value, &value_size);  // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+
+    if (compression_algorithm_ == compression::CompressionAlgorithm::NO_COMPRESSION) {
+      return keyvi::util::MsgpackToJson(value_ptr, value_size);
+    }
+
+    const std::string msgpacked_value = Decompress(value_ptr, value_size);
+    return keyvi::util::MsgpackToJson(msgpacked_value.data(), msgpacked_value.size());
+  }
+
+ private:
+  std::unique_ptr<boost::interprocess::mapped_region> strings_region_;
+  const char* strings_ = nullptr;
+  // all values use the same compression, stored in the value store properties
+  compression::CompressionAlgorithm compression_algorithm_;
+  compression::decompress_func_t decompressor_;
+  // bytes left out at the start of every value, see ValueStoreProperties::GetCompressionPrefix
+  std::string compression_prefix_;
+  // true if the prefix must be prepended for decompression, false if the shortcut (decompressor_) can be used
+  bool decompress_with_prefix_ = false;
+  // the frame prefix for zstd: the stored one or, if not stored, the zstd magic number
+  std::string zstd_magic_ = compression::ZstdMagiclessCompressionStrategy::FramePrefix();
+
+  [[nodiscard]] const std::string& ZstdFramePrefix() const {
+    return decompress_with_prefix_ ? compression_prefix_ : zstd_magic_;
+  }
+
+  [[nodiscard]] std::string Decompress(const char* value_ptr, const size_t value_size) const {
+    if (decompress_with_prefix_) {
+      return compression::ZstdCompressionStrategy::DoDecompressWithPrefix(compression_prefix_, value_ptr, value_size);
+    }
+    return decompressor_(value_ptr, value_size);
+  }
+
+  [[nodiscard]] const char* GetValueStorePayload() const override { return strings_; }
+};
+
+}  // namespace keyvi::dictionary::fsa::internal::v2
+
+namespace keyvi::dictionary::fsa::internal {
+
+template <>
+struct ValueStoreComponents<value_store_t::JSON_V2> {
+  using value_store_writer_t = v2::JsonValueStore;
+  using value_store_reader_t = v2::JsonValueStoreReader;
+  using value_store_merger_t = v2::JsonValueStoreMerge;
+  using value_store_append_merger_t = v2::JsonValueStoreAppendMerge;
+};
+
+}  // namespace keyvi::dictionary::fsa::internal
+
+#endif  // KEYVI_DICTIONARY_FSA_INTERNAL_V2_JSON_VALUE_STORE_H_

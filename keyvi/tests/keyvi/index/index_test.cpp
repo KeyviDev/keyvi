@@ -23,10 +23,15 @@
  *      Author: hendrik
  */
 
+#include <algorithm>
 #include <chrono>  //NOLINT
 #include <cstdlib>
+#include <fstream>
+#include <ios>
+#include <iterator>
 #include <map>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <thread>  //NOLINT
 #include <utility>
@@ -35,6 +40,9 @@
 #include <boost/filesystem.hpp>
 #include <boost/test/unit_test.hpp>
 
+#include "keyvi/dictionary/dictionary_types.h"
+#include "keyvi/dictionary/fsa/internal/value_store_types.h"
+#include "keyvi/dictionary/json_dictionary_compiler_common.h"
 #include "keyvi/index/constants.h"
 #include "keyvi/index/index.h"
 #include "keyvi/index/internal/segment.h"
@@ -56,6 +64,15 @@ class IndexFriend {
   static internal::const_segments_t GetSegments(Index* index) {
     // due to the friend declaration we can not use make_shared in this place
     return index->payload_.Segments();
+  }
+
+  /** the value store types of the current segments */
+  static std::vector<dictionary::fsa::internal::value_store_t> GetSegmentValueStoreTypes(Index* index) {
+    std::vector<dictionary::fsa::internal::value_store_t> types;
+    for (const auto& segment : *GetSegments(index)) {
+      types.push_back(segment->GetDictionaryProperties()->GetValueStoreType());
+    }
+    return types;
   }
 
   static bool Contains(const std::shared_ptr<internal::segment_vec_t>& segments, const std::string& key) {
@@ -430,6 +447,143 @@ BOOST_AUTO_TEST_CASE(segment_invalidation) {
   }
 
   boost::filesystem::remove_all(tmp_path);
+}
+
+namespace {
+
+using dictionary::fsa::internal::value_store_t;
+
+bool AllSegmentsOfType(Index* index, const value_store_t type) {
+  const auto types = unit_test::IndexFriend::GetSegmentValueStoreTypes(index);
+  return !types.empty() && std::ranges::all_of(types, [type](value_store_t t) { return t == type; });
+}
+
+void CheckValues(Index* index, const std::map<std::string, std::string>& expected,
+                 const std::vector<std::string>& deleted) {
+  for (const auto& [key, value] : expected) {
+    BOOST_TEST_CONTEXT("key: " << key) {
+      BOOST_REQUIRE(index->Contains(key));
+      BOOST_CHECK_EQUAL(value, (*index)[key]->GetValueAsString());
+    }
+  }
+  for (const auto& key : deleted) {
+    BOOST_CHECK(!index->Contains(key));
+  }
+}
+
+// the format of the segments, given by the index compiler
+constexpr value_store_t kSegmentType = dictionary::JsonDictionaryIndexCompiler::GetValueStoreType();
+// the format this keyvi version does not write
+constexpr value_store_t kOtherType = kSegmentType == value_store_t::JSON ? value_store_t::JSON_V2 : value_store_t::JSON;
+
+std::string ReadToc(const boost::filesystem::path& path) {
+  std::ifstream in((path / "index.toc").string());
+  return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+void WriteToc(const boost::filesystem::path& path, const std::string& content) {
+  std::ofstream out((path / "index.toc").string(), std::ios::trunc);
+  out << content;
+}
+
+std::string TocVersion(const value_store_t type) {
+  return R"("value_store_version":")" + dictionary::JsonFormatVersion(type) + R"(")";
+}
+
+boost::filesystem::path TempIndexPath() {
+  return boost::filesystem::temp_directory_path() /
+         boost::filesystem::unique_path("index-test-temp-index-%%%%-%%%%-%%%%-%%%%");
+}
+
+void CreateIndex(const boost::filesystem::path& path, const keyvi::util::parameters_t& params,
+                 std::map<std::string, std::string>* expected) {
+  Index index(path.string(), params);
+  for (int segment = 0; segment < 3; ++segment) {
+    for (int i = 0; i < 10; ++i) {
+      const std::string key = "key" + std::to_string(segment) + "_" + std::to_string(i);
+      (*expected)[key] = "{\"id\":" + std::to_string((segment * 100) + i) + "}";
+      index.Set(key, (*expected)[key]);
+    }
+    index.Flush();
+  }
+}
+
+void value_store_version_test(const keyvi::util::parameters_t& params) {
+  // segments and toc have the format of the index compiler, also after merging and reopening
+  {
+    const auto path = TempIndexPath();
+    std::map<std::string, std::string> expected;
+    CreateIndex(path, params, &expected);
+    BOOST_CHECK(ReadToc(path).find(TocVersion(kSegmentType)) != std::string::npos);
+    {
+      Index index(path.string(), params);
+      CheckValues(&index, expected, {});
+      index.Delete("key1_5");
+      // deletes are applied asynchronously
+      index.Flush();
+      expected.erase("key1_5");
+      BOOST_CHECK(AllSegmentsOfType(&index, kSegmentType));
+      index.ForceMerge(1);
+      BOOST_CHECK(AllSegmentsOfType(&index, kSegmentType));
+      CheckValues(&index, expected, {"key1_5"});
+    }
+    BOOST_CHECK(ReadToc(path).find(TocVersion(kSegmentType)) != std::string::npos);
+    boost::filesystem::remove_all(path);
+  }
+
+  // an index of another format can not be opened
+  {
+    const auto path = TempIndexPath();
+    boost::filesystem::create_directory(path);
+    WriteToc(path, "{" + TocVersion(kOtherType) + R"(,"files":[]})");
+    BOOST_CHECK_EXCEPTION(Index(path.string(), params), std::invalid_argument, [](const std::invalid_argument& e) {
+      return std::string(e.what()) == "index has value store version " + dictionary::JsonFormatVersion(kOtherType) +
+                                          ", this keyvi version supports value store version " +
+                                          dictionary::JsonFormatVersion(kSegmentType);
+    });
+    boost::filesystem::remove_all(path);
+  }
+
+  // an index created before JSON_V2 was available (no value store version in the toc) is a JSON index
+  {
+    const auto path = TempIndexPath();
+    std::map<std::string, std::string> expected;
+    CreateIndex(path, params, &expected);
+    std::string content = ReadToc(path);
+    const std::string version = TocVersion(kSegmentType) + ",";
+    BOOST_REQUIRE(content.find(version) != std::string::npos);
+    WriteToc(path, content.erase(content.find(version), version.size()));
+    if (kSegmentType == value_store_t::JSON) {
+      Index index(path.string(), params);
+      CheckValues(&index, expected, {});
+    } else {
+      BOOST_CHECK_THROW(Index(path.string(), params), std::invalid_argument);
+    }
+    boost::filesystem::remove_all(path);
+  }
+
+  // an invalid value store version
+  for (const char* invalid : {R"("3")", R"("json2")", "2", "null"}) {
+    const auto path = TempIndexPath();
+    boost::filesystem::create_directory(path);
+    WriteToc(path, std::string(R"({"value_store_version":)") + invalid + R"(,"files":[]})");
+    BOOST_CHECK_EXCEPTION(Index(path.string(), params), std::invalid_argument, [](const std::invalid_argument& e) {
+      return std::string(e.what()).starts_with("index toc is corrupt: ");
+    });
+    boost::filesystem::remove_all(path);
+  }
+}
+
+}  // namespace
+
+BOOST_AUTO_TEST_CASE(value_store_version) {
+  value_store_version_test({{"refresh_interval", "100"}, {KEYVIMERGER_BIN, get_keyvimerger_bin()}});
+}
+
+BOOST_AUTO_TEST_CASE(value_store_version_external_merge) {
+  value_store_version_test({{"refresh_interval", "100"},
+                            {KEYVIMERGER_BIN, get_keyvimerger_bin()},
+                            {SEGMENT_EXTERNAL_MERGE_KEY_THRESHOLD, "0"}});
 }
 
 BOOST_AUTO_TEST_SUITE_END()
