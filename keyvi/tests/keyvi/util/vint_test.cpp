@@ -23,6 +23,8 @@
  *      Author: hendrik
  */
 
+#include <string>
+
 #include <boost/test/unit_test.hpp>
 
 #include "keyvi/util/vint.h"
@@ -163,6 +165,33 @@ BOOST_AUTO_TEST_CASE(VIntDecode) {
 
   BOOST_CHECK_EQUAL((const char*)buffer + 2, buf_ptr);
   BOOST_CHECK_EQUAL(800, size);
+}
+
+BOOST_AUTO_TEST_CASE(FlaggedVIntEncodeDecode) {
+  for (const bool flag : {false, true}) {
+    for (const uint64_t value : {0UL, 1UL, 63UL, 64UL, 127UL, 128UL, 8191UL, 8192UL, 70000UL, 1UL << 40U}) {
+      std::string buffer;
+      size_t written_bytes = 0;
+      encodeFlaggedVarInt(value, flag, &buffer, &written_bytes);
+      BOOST_CHECK_EQUAL(buffer.size(), written_bytes);
+      buffer.append("xyz");
+
+      size_t decoded_value = 0;
+      bool decoded_flag = !flag;
+      const char* rest = decodeFlaggedVarIntString(buffer.data(), &decoded_value, &decoded_flag);
+      BOOST_CHECK_EQUAL(value, decoded_value);
+      BOOST_CHECK_EQUAL(flag, decoded_flag);
+      BOOST_CHECK_EQUAL("xyz", std::string(rest));
+    }
+  }
+
+  // 1st byte: flag, next byte flag, 6 bits of the value, further bytes like a varint
+  std::string buffer;
+  encodeFlaggedVarInt(63, true, &buffer);
+  BOOST_CHECK_EQUAL(std::string("\xbf", 1), buffer);
+  buffer.clear();
+  encodeFlaggedVarInt(64, false, &buffer);
+  BOOST_CHECK_EQUAL(std::string("\x40\x01", 2), buffer);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

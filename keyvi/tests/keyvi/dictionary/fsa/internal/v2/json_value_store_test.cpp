@@ -34,6 +34,7 @@
 #include <iterator>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -89,7 +90,7 @@ std::string WriteZstdValueStoreWithPrefix(const std::vector<std::string>& json_v
     BOOST_REQUIRE_EQUAL(*prefix, frame.substr(0, prefix_length));
 
     const std::string data = frame.substr(prefix_length);
-    BOOST_REQUIRE(data.size() < 128);  // single byte varint
+    BOOST_REQUIRE(data.size() < 64);  // single byte flagged varint, not flagged as uncompressed
     offsets->push_back(payload.size());
     payload.push_back(static_cast<char>(data.size()));
     payload.append(data);
@@ -110,7 +111,7 @@ std::string WriteZstdValueStoreWithPrefix(const std::vector<std::string>& json_v
 BOOST_AUTO_TEST_SUITE(JsonValueV2Test)
 
 BOOST_AUTO_TEST_CASE(single_compressor_for_all_values) {
-  // there is no compression threshold: even tiny values use the configured compressor
+  // values are compressed with the configured compressor, unless compressing does not make them smaller
   // zlib is stored as raw deflate (ZLIB_DEFLATE), as the compression is stored once for all values
   for (const auto& [name, code] : std::vector<std::pair<std::string, compression::CompressionAlgorithm>>{
            {"raw", compression::CompressionAlgorithm::NO_COMPRESSION},
@@ -124,6 +125,13 @@ BOOST_AUTO_TEST_CASE(single_compressor_for_all_values) {
     const uint64_t v = json_value_store.AddValue(small_value, &no_minimization);
     const uint64_t w = json_value_store.AddValue(large_value, &no_minimization);
 
+    // the small value is stored uncompressed: 1 byte varint header + msgpack (4 bytes)
+    BOOST_CHECK_EQUAL(0, v);
+    BOOST_CHECK_EQUAL(1 + 4, w);
+    // and deduplicated
+    BOOST_CHECK_EQUAL(v, json_value_store.AddValue(small_value, &no_minimization));
+    BOOST_CHECK_EQUAL(w, json_value_store.AddValue(large_value, &no_minimization));
+
     ValueStoreFile file = ValueStoreFile::Write(&json_value_store);
     const auto reader = file.OpenReader();
 
@@ -133,15 +141,18 @@ BOOST_AUTO_TEST_CASE(single_compressor_for_all_values) {
     BOOST_CHECK_EQUAL(std::string(name == "zstd" ? kZstdMagic : std::string_view()),
                       file.GetProperties().GetCompressionPrefix());
 
-    for (const auto& [offset, json] : {std::pair{v, small_value}, std::pair{w, large_value}}) {
+    const auto raw_code = code == compression::CompressionAlgorithm::ZSTD_MAGICLESS
+                              ? compression::CompressionAlgorithm::ZSTD_COMPRESSION
+                              : code;
+    for (const auto& [offset, json, expected_code] :
+         {std::tuple{v, small_value, compression::CompressionAlgorithm::NO_COMPRESSION},
+          std::tuple{w, large_value, raw_code}}) {
       BOOST_CHECK_EQUAL(json, reader->GetValueAsString(offset));
 
-      // raw values of zstd are standard zstd values (decodable by older versions), the others use the stored code
+      // raw values of zstd are standard zstd values (decodable by older versions), the others use the stored code,
+      // uncompressed values the code of no compression
       const std::string raw = reader->GetRawValueAsString(offset);
-      BOOST_CHECK_EQUAL(code == compression::CompressionAlgorithm::ZSTD_MAGICLESS
-                            ? compression::CompressionAlgorithm::ZSTD_COMPRESSION
-                            : code,
-                        raw[0]);
+      BOOST_CHECK_EQUAL(expected_code, raw[0]);
       BOOST_CHECK_EQUAL(json, keyvi::util::DecodeJsonValue(raw.data(), raw.size()));
 
       // msgpack can be requested in any compression, decodable by the standard decoder of that compression
@@ -155,6 +166,35 @@ BOOST_AUTO_TEST_CASE(single_compressor_for_all_values) {
         BOOST_CHECK_EQUAL(json, keyvi::util::MsgpackToJson(packed.data(), packed.size()));
       }
     }
+  }
+}
+
+BOOST_AUTO_TEST_CASE(short_values_uncompressed) {
+  for (const auto& name : {"zlib", "snappy", "zstd"}) {
+    JsonValueStore json_value_store(testing::ValueStoreParams({{COMPRESSION_KEY, name}}));
+    bool no_minimization = false;
+
+    // msgpack: fixstr, 1 byte + string, compresses but is short
+    const std::string short_value = '"' + std::string(ALWAYS_UNCOMPRESSED_MAX_SIZE - 1, 'a') + '"';
+    // msgpack: str8, 2 bytes + string
+    const std::string long_value = '"' + std::string(100, 'a') + '"';
+    const std::string short_value_2 = '"' + std::string(ALWAYS_UNCOMPRESSED_MAX_SIZE - 1, 'b') + '"';
+    const uint64_t u = json_value_store.AddValue(short_value, &no_minimization);
+    const uint64_t v = json_value_store.AddValue(long_value, &no_minimization);
+    const uint64_t w = json_value_store.AddValue(short_value_2, &no_minimization);
+
+    // stored uncompressed: 1 byte flagged varint + msgpack
+    BOOST_CHECK_EQUAL(0, u);
+    BOOST_CHECK_EQUAL(1 + ALWAYS_UNCOMPRESSED_MAX_SIZE, v);
+    // stored compressed
+    BOOST_CHECK_LT(w - v, 1 + 2 + 100);
+
+    ValueStoreFile file = ValueStoreFile::Write(&json_value_store);
+    const auto reader = file.OpenReader();
+    BOOST_CHECK_EQUAL(compression::CompressionAlgorithm::NO_COMPRESSION, reader->GetRawValueAsString(u)[0]);
+    BOOST_CHECK_EQUAL(short_value, reader->GetValueAsString(u));
+    BOOST_CHECK_EQUAL(long_value, reader->GetValueAsString(v));
+    BOOST_CHECK_EQUAL(short_value_2, reader->GetValueAsString(w));
   }
 }
 
@@ -229,6 +269,30 @@ BOOST_AUTO_TEST_CASE(merge_requires_same_compression) {
       (void)std::remove(merged.c_str());
     }
   }
+}
+
+BOOST_AUTO_TEST_CASE(merge_uncompressed_values) {
+  // short values are stored uncompressed, long ones compressed, merge deduplicates both
+  const std::string large_value = "{\"" + std::string(1000, 'a') + "\":42}";
+  const testing::TempDictionary zstd_1 = CompileV2("zstd", {{"abc", R"({"a":1})"}, {"abd", large_value}});
+  const testing::TempDictionary zstd_2 =
+      CompileV2("zstd", {{"xyz", R"({"a":1})"}, {"xzz", large_value}, {"yyy", "[1,2,3]"}});
+
+  const std::string merged = testing::UniqueValueStorePath();
+  JsonDictionaryMerger_V2 merger(keyvi::util::parameters_t{{"memory_limit_mb", "10"}});
+  merger.Add(zstd_1.GetFileName());
+  merger.Add(zstd_2.GetFileName());
+  merger.Merge(merged);
+
+  BOOST_CHECK_EQUAL(3, DictionaryProperties::FromFile(merged).GetValueStoreProperties().GetNumberOfUniqueValues());
+
+  const Dictionary d(merged);
+  BOOST_CHECK_EQUAL(R"({"a":1})", d["abc"]->GetValueAsString());
+  BOOST_CHECK_EQUAL(R"({"a":1})", d["xyz"]->GetValueAsString());
+  BOOST_CHECK_EQUAL(large_value, d["abd"]->GetValueAsString());
+  BOOST_CHECK_EQUAL(large_value, d["xzz"]->GetValueAsString());
+  BOOST_CHECK_EQUAL("[1,2,3]", d["yyy"]->GetValueAsString());
+  (void)std::remove(merged.c_str());
 }
 
 BOOST_AUTO_TEST_CASE(merge_error_names_the_compression) {

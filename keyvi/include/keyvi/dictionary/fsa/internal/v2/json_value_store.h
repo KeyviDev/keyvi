@@ -80,12 +80,20 @@ namespace keyvi::dictionary::fsa::internal::v2 {
  * - "zlib": raw deflate (ZLIB_DEFLATE), no zlib header and checksum
  * - "zstd": zstd without the magic number (ZSTD_MAGICLESS), the magic number is stored once as compression prefix
  *   (see ValueStoreProperties::GetCompressionPrefix)
+ *
+ * A value is stored as flagged varint (keyvi::util::encodeFlaggedVarInt) of the size followed by the stored bytes.
+ * The flag marks values stored uncompressed (msgpack): all values of an uncompressed ("raw") store and values
+ * compression does not make smaller, e.g. short values.
  */
 static constexpr std::string_view ZLIB_COMPRESSION_NAME = "zlib";
 static constexpr std::string_view ZSTD_COMPRESSION_NAME = "zstd";
 
 // value store type JSON_V2 requires file version 4, older readers fail on the version check instead of the type
 static constexpr uint64_t FILE_VERSION_MIN = 4;
+
+// values (msgpack) up to this size are stored uncompressed without trying to compress them, compression rarely makes
+// them smaller
+static constexpr size_t ALWAYS_UNCOMPRESSED_MAX_SIZE = 16;
 
 /** Maps the stored compression name of JsonValueStore to the compression algorithm of the stored values. */
 inline compression::CompressionAlgorithm CompressionAlgorithmFromName(const std::string& name) {
@@ -255,6 +263,7 @@ class JsonValueStore final : public JsonValueStoreMinimizationBase {
 
     // stored with the user facing name, see CompressionAlgorithmFromName
     compressor_ = CreateCompressor(compressor, &compression_name_);
+    compresses_ = compressor_->GetCompressionAlgorithm() != compression::CompressionAlgorithm::NO_COMPRESSION;
   }
 
   /**
@@ -267,18 +276,30 @@ class JsonValueStore final : public JsonValueStoreMinimizationBase {
   uint64_t AddValue(const value_t& value, bool* no_minimization) {
     msgpack_buffer_.clear();
     keyvi::util::JsonStringToMsgPack(value, &msgpack_buffer_, single_precision_float_);
-    compressor_->Compress(&string_buffer_, msgpack_buffer_.data(), msgpack_buffer_.size());
+
+    bool uncompressed = true;
+    const char* data = msgpack_buffer_.data();
+    size_t size = msgpack_buffer_.size();
+
+    // compression makes short values larger: compress longer values only and keep the compressed value if smaller
+    if (compresses_ && size > ALWAYS_UNCOMPRESSED_MAX_SIZE) {
+      compressor_->Compress(&string_buffer_, data, size);
+      if (string_buffer_.size() < size) {
+        uncompressed = false;
+        data = string_buffer_.data();
+        size = string_buffer_.size();
+      }
+    }
 
     ++number_of_values_;
 
     if (!minimize_) {
       TRACE("Minimization is turned off.");
       *no_minimization = true;
-      return CreateNewValue();
+      return CreateNewValue(data, size, uncompressed);
     }
 
-    const RawPointerForCompare<MemoryMapManager> stp(string_buffer_.data(), string_buffer_.size(),
-                                                     values_extern_.get());
+    const RawPointerForCompareFlagged<MemoryMapManager> stp(data, size, uncompressed, values_extern_.get());
     const RawPointer<> existing = hash_.Get(stp);
 
     if (!existing.IsEmpty()) {
@@ -291,10 +312,10 @@ class JsonValueStore final : public JsonValueStoreMinimizationBase {
     TRACE("New unique value");
     ++number_of_unique_values_;
 
-    const uint64_t offset = CreateNewValue();
+    const uint64_t offset = CreateNewValue(data, size, uncompressed);
 
-    TRACE("add value to hash at %d, length %d", offset, string_buffer_.size());
-    hash_.Add(RawPointer<>(offset, stp.GetHashcode(), string_buffer_.size()));
+    TRACE("add value to hash at %d, length %d", offset, size);
+    hash_.Add(RawPointer<>(offset, stp.GetHashcode(), size));
 
     return offset;
   }
@@ -320,18 +341,20 @@ class JsonValueStore final : public JsonValueStoreMinimizationBase {
   std::string compression_name_;
   bool single_precision_float_ = false;
   bool minimize_ = true;
+  // false for an uncompressed ("raw") store
+  bool compresses_ = false;
 
   compression::buffer_t string_buffer_;
   msgpack::sbuffer msgpack_buffer_;
 
-  uint64_t CreateNewValue() {
+  uint64_t CreateNewValue(const char* data, const size_t size, const bool uncompressed) {
     const auto offset = static_cast<uint64_t>(values_buffer_size_);
     size_t length = 0;
 
-    keyvi::util::encodeVarInt(string_buffer_.size(), values_extern_.get(), &length);
+    keyvi::util::encodeFlaggedVarInt(size, uncompressed, values_extern_.get(), &length);
     values_buffer_size_ += length;
-    values_extern_->Append(string_buffer_.data(), string_buffer_.size());
-    values_buffer_size_ += string_buffer_.size();
+    values_extern_->Append(data, size);
+    values_buffer_size_ += size;
 
     return offset;
   }
@@ -357,12 +380,13 @@ class JsonValueStoreMerge final : public JsonValueStoreMinimizationBase {
   uint64_t AddValueMerge(const char* payload, uint64_t fsa_value, bool* no_minimization) {
     ++number_of_values_;
     size_t buffer_size = 0;
+    bool uncompressed = false;
 
     // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic)
     const char* full_buf = payload + fsa_value;
-    const char* buf_ptr = keyvi::util::decodeVarIntString(full_buf, &buffer_size);
+    const char* buf_ptr = keyvi::util::decodeFlaggedVarIntString(full_buf, &buffer_size, &uncompressed);
 
-    const RawPointerForCompare<MemoryMapManager> stp(buf_ptr, buffer_size, values_extern_.get());
+    const RawPointerForCompareFlagged<MemoryMapManager> stp(buf_ptr, buffer_size, uncompressed, values_extern_.get());
     const RawPointer<> existing = hash_.Get(stp);
 
     if (!existing.IsEmpty()) {
@@ -501,11 +525,15 @@ class JsonValueStoreReader final : public IValueStoreReader {
    */
   [[nodiscard]] std::string GetRawValueAsString(uint64_t fsa_value) const override {
     size_t value_size = 0;
-    const char* value_ptr = keyvi::util::decodeVarIntString(
-        strings_ + fsa_value, &value_size);  // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+    bool uncompressed = false;
+    const char* value_ptr = keyvi::util::decodeFlaggedVarIntString(
+        strings_ + fsa_value, &value_size, &uncompressed);  // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
 
     std::string raw_value;
-    if (compression_algorithm_ == compression::CompressionAlgorithm::ZSTD_MAGICLESS) {
+    if (uncompressed) {
+      raw_value.reserve(value_size + 1);
+      raw_value.push_back(static_cast<char>(compression::CompressionAlgorithm::NO_COMPRESSION));
+    } else if (compression_algorithm_ == compression::CompressionAlgorithm::ZSTD_MAGICLESS) {
       // complete the zstd frame with the prefix
       const std::string& prefix = ZstdFramePrefix();
       raw_value.reserve(value_size + prefix.size() + 1);
@@ -523,8 +551,17 @@ class JsonValueStoreReader final : public IValueStoreReader {
       uint64_t fsa_value, const compression::CompressionAlgorithm compression_algorithm =
                               compression::CompressionAlgorithm::NO_COMPRESSION) const override {
     size_t value_size = 0;
-    const char* value_ptr = keyvi::util::decodeVarIntString(
-        strings_ + fsa_value, &value_size);  // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+    bool uncompressed = false;
+    const char* value_ptr = keyvi::util::decodeFlaggedVarIntString(
+        strings_ + fsa_value, &value_size, &uncompressed);  // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+
+    // stored uncompressed: compress directly from the mapped value, no need for an intermediate copy
+    if (uncompressed) {
+      if (compression_algorithm == compression::CompressionAlgorithm::NO_COMPRESSION) {
+        return {value_ptr, value_size};
+      }
+      return compression::cached_compression_strategy_by_code(compression_algorithm)->Compress(value_ptr, value_size);
+    }
 
     if (compression_algorithm == compression_algorithm_ && !decompress_with_prefix_) {
       return {value_ptr, value_size};
@@ -538,11 +575,6 @@ class JsonValueStoreReader final : public IValueStoreReader {
       frame.reserve(prefix.size() + value_size);
       frame.append(prefix).append(value_ptr, value_size);
       return frame;
-    }
-
-    // stored uncompressed: compress directly from the mapped value, no need for an intermediate copy
-    if (compression_algorithm_ == compression::CompressionAlgorithm::NO_COMPRESSION) {
-      return compression::cached_compression_strategy_by_code(compression_algorithm)->Compress(value_ptr, value_size);
     }
 
     // not const: allows to move (or elide) it on return
@@ -559,10 +591,11 @@ class JsonValueStoreReader final : public IValueStoreReader {
   [[nodiscard]] std::string GetValueAsString(uint64_t fsa_value) const override {
     TRACE("JsonValueStoreReader GetValueAsString");
     size_t value_size = 0;
-    const char* value_ptr = keyvi::util::decodeVarIntString(
-        strings_ + fsa_value, &value_size);  // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+    bool uncompressed = false;
+    const char* value_ptr = keyvi::util::decodeFlaggedVarIntString(
+        strings_ + fsa_value, &value_size, &uncompressed);  // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
 
-    if (compression_algorithm_ == compression::CompressionAlgorithm::NO_COMPRESSION) {
+    if (uncompressed) {
       return keyvi::util::MsgpackToJson(value_ptr, value_size);
     }
 
