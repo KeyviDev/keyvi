@@ -23,13 +23,20 @@ runs:
         VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/vcpkg-binary-cache
       run: |
         New-Item -ItemType Directory -Force -Path $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
-        & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install --triplet x64-windows `
-          boost-program-options boost-iostreams boost-filesystem boost-test boost-process `
-          boost-algorithm boost-container boost-container-hash boost-format boost-heap boost-interprocess `
-          boost-lexical-cast boost-range boost-sort `
-          boost-assert boost-fusion boost-optional boost-predef boost-preprocessor boost-utility boost-variant `
-          zlib snappy zstd
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        # vcpkg does not retry downloads failing with e.g. SSL connect errors, retry the install,
+        # packages installed by a previous attempt are kept
+        for ($attempt = 1; $attempt -le 3; $attempt++) {
+          & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install --triplet x64-windows `
+            boost-program-options boost-iostreams boost-filesystem boost-test boost-process `
+            boost-algorithm boost-container boost-container-hash boost-format boost-heap boost-interprocess `
+            boost-lexical-cast boost-range boost-sort `
+            boost-assert boost-fusion boost-optional boost-predef boost-preprocessor boost-utility boost-variant `
+            zlib snappy zstd
+          if ($LASTEXITCODE -eq 0) { break }
+          if ($attempt -eq 3) { exit $LASTEXITCODE }
+          Write-Host "vcpkg install failed (attempt $attempt), retrying in 30s"
+          Start-Sleep -Seconds 30
+        }
         # picked up by cmake, ninja keeps the binaries in the build folder like on the other platforms
         "CMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" >> $env:GITHUB_ENV
         "CMAKE_GENERATOR=Ninja" >> $env:GITHUB_ENV
