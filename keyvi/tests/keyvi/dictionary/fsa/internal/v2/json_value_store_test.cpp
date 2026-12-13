@@ -69,7 +69,7 @@ testing::TempDictionary CompileV2(const std::string& compression,
 
 /**
  * Write a value store file by hand: zstd frames with a stored prefix of the given length, the rest is stored per
- * value. Simulates files written with a different frame start, e.g. by a future version with a different magic.
+ * value. Simulates files written with a different frame start.
  */
 std::string WriteZstdValueStoreWithPrefix(const std::vector<std::string>& json_values, const size_t prefix_length,
                                           const std::string& compression, std::vector<uint64_t>* offsets,
@@ -315,10 +315,10 @@ BOOST_AUTO_TEST_CASE(merge_error_names_the_compression) {
                     DictionaryProperties::FromFile(other_prefix).GetValueStoreProperties().GetCompressionPrefix());
 
   auto merge_error = [](const std::string& a, const std::string& b) -> std::string {
-    JsonDictionaryMerger_V2 merger(keyvi::util::parameters_t{{"memory_limit_mb", "10"}});
-    merger.Add(a);
-    merger.Add(b);
     try {
+      JsonDictionaryMerger_V2 merger(keyvi::util::parameters_t{{"memory_limit_mb", "10"}});
+      merger.Add(a);
+      merger.Add(b);
       merger.Merge(testing::UniqueValueStorePath());
     } catch (const std::invalid_argument& e) {
       return e.what();
@@ -326,9 +326,8 @@ BOOST_AUTO_TEST_CASE(merge_error_names_the_compression) {
     return "";
   };
 
-  // same name, different prefix: the prefixes are shown
-  BOOST_CHECK_EQUAL("Dictionaries must use the same compression, " + other_prefix +
-                        " uses zstd (prefix 28b52ffe), expected zstd (prefix 28b52ffd)",
+  // same name, different prefix: not supported
+  BOOST_CHECK_EQUAL("unsupported compression prefix for compression zstd",
                     merge_error(zstd.GetFileName(), other_prefix));
 
   // different names: the names are enough
@@ -339,15 +338,15 @@ BOOST_AUTO_TEST_CASE(merge_error_names_the_compression) {
   (void)std::remove(other_prefix.c_str());
 }
 
-BOOST_AUTO_TEST_CASE(zstd_different_prefix) {
+BOOST_AUTO_TEST_CASE(zstd_prefix) {
   const std::vector<std::string> json_values = {R"({"a":1})", R"({"b":[1,2,3]})", R"("some string")"};
 
-  // 4: the zstd magic number (shortcut), 5: magic number + frame header descriptor (generic path)
-  for (const size_t prefix_length : {4, 5}) {
+  // the zstd magic number
+  {
     std::vector<uint64_t> offsets;
     std::string prefix;
-    ValueStoreFile file(WriteZstdValueStoreWithPrefix(json_values, prefix_length, "zstd", &offsets, &prefix));
-    BOOST_CHECK_EQUAL(prefix_length == 4, prefix == compression::ZstdMagiclessCompressionStrategy::FramePrefix());
+    ValueStoreFile file(WriteZstdValueStoreWithPrefix(json_values, 4, "zstd", &offsets, &prefix));
+    BOOST_CHECK_EQUAL(compression::ZstdMagiclessCompressionStrategy::FramePrefix(), prefix);
     BOOST_CHECK_EQUAL(prefix, file.GetProperties().GetCompressionPrefix());
     const auto reader = file.OpenReader();
 
@@ -373,7 +372,15 @@ BOOST_AUTO_TEST_CASE(zstd_different_prefix) {
     }
   }
 
-  // no prefix stored: zstd1 magic number is assumed (shortcut)
+  // a different frame start (magic number + frame header descriptor) is not supported
+  {
+    std::vector<uint64_t> offsets;
+    std::string prefix;
+    ValueStoreFile file(WriteZstdValueStoreWithPrefix(json_values, 5, "zstd", &offsets, &prefix));
+    BOOST_CHECK_THROW(file.OpenReader(), std::invalid_argument);
+  }
+
+  // the prefix is required
   {
     std::vector<uint64_t> offsets;
     std::string prefix;
@@ -394,10 +401,7 @@ BOOST_AUTO_TEST_CASE(zstd_different_prefix) {
 
     ValueStoreFile file(filename);
     BOOST_CHECK(file.GetProperties().GetCompressionPrefix().empty());
-    const auto reader = file.OpenReader();
-    for (size_t i = 0; i < json_values.size(); ++i) {
-      BOOST_CHECK_EQUAL(json_values[i], reader->GetValueAsString(offsets[i]));
-    }
+    BOOST_CHECK_THROW(file.OpenReader(), std::invalid_argument);
   }
 
   // a prefix for a compression that does not support it
