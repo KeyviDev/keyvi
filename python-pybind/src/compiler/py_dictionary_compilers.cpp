@@ -59,6 +59,8 @@ void init_keyvi_dictionary_compilers(const py::module_& module) {
   "- ``value_store_version`` (str): Format of the values: ``'1'`` (default) or ``'2'``. Version ``'2'`` is "  \
   "smaller and requires a newer keyvi version to read, it compresses every value (``compression_threshold`` " \
   "does not apply).\n"                                                                                        \
+  "- ``compression_dictionary`` (bytes): zstd dictionary for compression ``'zstd_dict'`` "                    \
+  "(``value_store_version`` ``'2'`` only), stored in the dictionary.\n"                                       \
   "- ``floating_point_precision`` (str): Set to ``'single'`` for 32-bit floats (default: double precision).\n"
 #define PARAMS_MERGER_COMMON                                                                      \
   "\n\nAccepted ``params``:\n\n"                                                                  \

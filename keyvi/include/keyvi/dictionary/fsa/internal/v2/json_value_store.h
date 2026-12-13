@@ -28,11 +28,14 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <fstream>
+#include <ios>
 #include <memory>
 #include <ostream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "keyvi/dictionary/fsa/internal/intrinsics.h"
@@ -40,6 +43,7 @@
 #define RAPIDJSON_SSE42
 #endif
 
+#include <boost/algorithm/string/case_conv.hpp>
 #include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
 #include <boost/functional/hash.hpp>
@@ -51,6 +55,7 @@
 #include "keyvi/compression/compression_strategy.h"
 #include "keyvi/compression/zlib_compression_strategy.h"
 #include "keyvi/compression/zstd_compression_strategy.h"
+#include "keyvi/compression/zstd_dict_compression_strategy.h"
 #include "keyvi/dictionary/dictionary_properties.h"
 #include "keyvi/dictionary/fsa/internal/constants.h"
 #include "keyvi/dictionary/fsa/internal/ivalue_store.h"
@@ -65,8 +70,12 @@
 #include "keyvi/util/configuration.h"
 #include "keyvi/util/json_value.h"
 #include "keyvi/util/msgpack_util.h"
+#include "keyvi/util/serialization_utils.h"
 #include "keyvi/util/vint.h"
 #include "msgpack.hpp"
+#include "rapidjson/document.h"
+#include "rapidjson/stringbuffer.h"
+#include "rapidjson/writer.h"
 
 // #define ENABLE_TRACING
 #include "keyvi/dictionary/util/trace.h"
@@ -79,7 +88,11 @@ namespace keyvi::dictionary::fsa::internal::v2 {
  *
  * - "zlib": raw deflate (ZLIB_DEFLATE), no zlib header and checksum
  * - "zstd": zstd without the magic number (ZSTD_MAGICLESS), the magic number is stored once as compression prefix
- *   (see ValueStoreProperties::GetCompressionPrefix)
+ *   (see SpecializedValueStoreProperties)
+ * - "zstd_dict": zstd with the dictionary given by the parameter compression_dictionary, without magic
+ *   number and dictionary id (ZSTD_DICT_COMPRESSION), the dictionary is stored at the end of the payload, after
+ *   the values
+ *   (see SpecializedValueStoreProperties)
  *
  * A value is stored as flagged varint (keyvi::util::encodeFlaggedVarInt) of the size followed by the stored bytes.
  * The flag marks values stored uncompressed (msgpack): all values of an uncompressed ("raw") store and values
@@ -110,31 +123,128 @@ inline compression::CompressionAlgorithm CompressionAlgorithmFromName(const std:
       algorithm == compression::CompressionAlgorithm::ZSTD_MAGICLESS) {
     throw std::invalid_argument("invalid compression for JsonValueStore: " + name);
   }
-  if (algorithm == compression::CompressionAlgorithm::ZSTD_DICT_COMPRESSION) {
-    throw std::invalid_argument("compression " + name + " is not supported by JsonValueStore");
-  }
   return algorithm;
 }
 
 /**
- * Creates the compressor for JsonValueStore by its user facing name (e.g. "zlib", "zstd").
- *
- * @param name the compression name as given by the user
- * @param stored_name the name to store in the value store properties
+ * The properties specific to JsonValueStore, stored as json object in the specialized value store properties
+ * (ValueStoreProperties::GetSpecializedValueStoreProperties).
  */
-inline compression::compression_strategy_t CreateCompressor(const std::string& name, std::string* stored_name) {
-  compression::compression_strategy_t compressor(compression::compression_strategy(name));
-  *stored_name = compressor->name();
+struct SpecializedValueStoreProperties final {
+  // bytes (hex encoded) removed from the start of every compressed value, e.g. the zstd magic number,
+  // prepend them to decode a value with a standard decoder
+  static constexpr const char* COMPRESSION_PREFIX_PROPERTY = "compression_prefix";
+  // size of the compression dictionary (binary) stored at the end of the value store payload, part of size
+  static constexpr const char* COMPRESSION_DICTIONARY_SIZE_PROPERTY = "compression_dictionary_size";
 
-  // the compression is stored once for all values, so the format's own framing is not needed:
-  // zlib: header and checksum, zstd: magic number (stored as compression prefix)
-  if (*stored_name == ZLIB_COMPRESSION_NAME) {
-    return std::make_unique<compression::ZlibDeflateCompressionStrategy>();
+  // raw bytes, not hex
+  std::string compression_prefix;
+  size_t compression_dictionary_size = 0;
+
+  /** Json object, empty if there are no properties. Values are strings like in the rest of the binary format. */
+  [[nodiscard]] std::string ToJson() const {
+    if (compression_prefix.empty() && compression_dictionary_size == 0) {
+      return {};
+    }
+
+    rapidjson::StringBuffer string_buffer;
+    rapidjson::Writer<rapidjson::StringBuffer> writer(string_buffer);
+    writer.StartObject();
+    if (!compression_prefix.empty()) {
+      writer.Key(COMPRESSION_PREFIX_PROPERTY);
+      writer.String(ToHex(compression_prefix));
+    }
+    if (compression_dictionary_size > 0) {
+      writer.Key(COMPRESSION_DICTIONARY_SIZE_PROPERTY);
+      writer.String(std::to_string(compression_dictionary_size));
+    }
+    writer.EndObject();
+    return string_buffer.GetString();
   }
-  if (*stored_name == ZSTD_COMPRESSION_NAME) {
-    return std::make_unique<compression::ZstdMagiclessCompressionStrategy>();
+
+  static SpecializedValueStoreProperties FromValueStoreProperties(const ValueStoreProperties& properties) {
+    SpecializedValueStoreProperties specialized_properties;
+    const std::string& json = properties.GetSpecializedValueStoreProperties();
+    if (json.empty()) {
+      return specialized_properties;
+    }
+
+    rapidjson::Document document;
+    document.Parse(json);
+    if (document.HasParseError() || !document.IsObject()) {
+      throw std::invalid_argument("file is corrupt: invalid specialized value store properties");
+    }
+
+    const auto compression_prefix_member = document.FindMember(COMPRESSION_PREFIX_PROPERTY);
+    if (compression_prefix_member != document.MemberEnd()) {
+      if (!compression_prefix_member->value.IsString()) {
+        throw std::invalid_argument("file is corrupt: invalid compression prefix property");
+      }
+      specialized_properties.compression_prefix = FromHex(compression_prefix_member->value.GetString());
+    }
+
+    specialized_properties.compression_dictionary_size =
+        keyvi::util::SerializationUtils::GetOptionalSizeFromValueOrString(document,
+                                                                          COMPRESSION_DICTIONARY_SIZE_PROPERTY, 0);
+    if (specialized_properties.compression_dictionary_size > properties.GetSize()) {
+      throw std::invalid_argument("file is corrupt: invalid compression dictionary size");
+    }
+    return specialized_properties;
   }
-  return compressor;
+
+  /** Hex representation of bytes (lower case), e.g. of the compression prefix */
+  static std::string ToHex(const std::string& bytes) {
+    static constexpr std::string_view digits = "0123456789abcdef";
+    std::string hex;
+    hex.reserve(bytes.size() * 2);
+    for (const char byte : bytes) {
+      const unsigned int value = static_cast<unsigned char>(byte);
+      hex.push_back(digits[value >> 4U]);
+      hex.push_back(digits[value & 0xfU]);
+    }
+    return hex;
+  }
+
+  static std::string FromHex(const std::string& hex) {
+    auto nibble = [&hex](const char digit) -> unsigned int {
+      if (digit >= '0' && digit <= '9') {
+        return static_cast<unsigned int>(digit - '0');
+      }
+      if (digit >= 'a' && digit <= 'f') {
+        return static_cast<unsigned int>(digit - 'a' + 10);
+      }
+      if (digit >= 'A' && digit <= 'F') {
+        return static_cast<unsigned int>(digit - 'A' + 10);
+      }
+      throw std::invalid_argument("invalid hex string: " + hex);
+    };
+
+    if (hex.size() % 2 != 0) {
+      throw std::invalid_argument("invalid hex string: " + hex);
+    }
+    std::string bytes;
+    bytes.reserve(hex.size() / 2);
+    for (size_t i = 0; i < hex.size(); i += 2) {
+      bytes.push_back(static_cast<char>((nibble(hex[i]) << 4U) | nibble(hex[i + 1])));
+    }
+    return bytes;
+  }
+};
+
+/** Reads the compression dictionary stored in the value store of a dictionary file, empty if none. */
+inline std::string ReadCompressionDictionary(const std::string& file_name, const ValueStoreProperties& properties) {
+  std::string dictionary(
+      SpecializedValueStoreProperties::FromValueStoreProperties(properties).compression_dictionary_size, '\0');
+  if (dictionary.empty()) {
+    return dictionary;
+  }
+  std::ifstream in_stream(file_name, std::ios::binary);
+  in_stream.seekg(static_cast<std::streamoff>(properties.GetOffset() + properties.GetSize() - dictionary.size()));
+  in_stream.read(dictionary.data(), static_cast<std::streamsize>(dictionary.size()));
+  if (static_cast<size_t>(in_stream.gcount()) != dictionary.size()) {
+    throw std::invalid_argument("file is corrupt(truncated): " + file_name);
+  }
+  return dictionary;
 }
 
 class JsonValueStoreBase {
@@ -164,9 +274,13 @@ class JsonValueStoreBase {
   size_t number_of_unique_values_ = 0;
   size_t values_buffer_size_ = 0;
 
-  // compression used by all input files when merging, all inputs must use the same one
+  // the compression stored in the value store properties, when merging the one of all input files (they must use the
+  // same one)
   std::string compression_;
+  // bytes left out at the start of every value, see SpecializedValueStoreProperties
   std::string compression_prefix_;
+  // stored at the end of the payload, after the values
+  std::string compression_dictionary_;
   bool compression_set_ = false;
 
   /**
@@ -179,7 +293,8 @@ class JsonValueStoreBase {
 
     if (!compression_set_) {
       compression_ = compression;
-      compression_prefix_ = properties.GetCompressionPrefix();
+      compression_prefix_ = SpecializedValueStoreProperties::FromValueStoreProperties(properties).compression_prefix;
+      compression_dictionary_ = ReadCompressionDictionary(file_name, properties);
       compression_set_ = true;
       return;
     }
@@ -189,6 +304,30 @@ class JsonValueStoreBase {
       throw std::invalid_argument("Dictionaries must use the same compression, " + file_name + " uses " + compression +
                                   ", expected " + compression_);
     }
+
+    if (ReadCompressionDictionary(file_name, properties) != compression_dictionary_) {
+      throw std::invalid_argument("Dictionaries must use the same compression dictionary, " + file_name +
+                                  " uses a different one");
+    }
+  }
+
+  /**
+   * Writes the value store properties, followed by the values and the compression dictionary
+   * (see WriteCompressionDictionary), both written by the caller.
+   */
+  void WriteHeader(std::ostream& stream) const {
+    const SpecializedValueStoreProperties specialized_properties{
+        .compression_prefix = compression_prefix_, .compression_dictionary_size = compression_dictionary_.size()};
+    const ValueStoreProperties properties(0, compression_dictionary_.size() + values_buffer_size_, number_of_values_,
+                                          number_of_unique_values_, compression_, specialized_properties.ToJson());
+
+    properties.WriteAsJsonV2(stream);
+    TRACE("Wrote JSON header, stream at %d", stream.tellp());
+  }
+
+  /** Writes the compression dictionary, after the values */
+  void WriteCompressionDictionary(std::ostream& stream) const {
+    stream.write(compression_dictionary_.data(), static_cast<std::streamsize>(compression_dictionary_.size()));
   }
 };
 
@@ -242,7 +381,6 @@ class JsonValueStore final : public JsonValueStoreMinimizationBase {
   explicit JsonValueStore(const keyvi::util::parameters_t& parameters = keyvi::util::parameters_t())
       : JsonValueStoreMinimizationBase(parameters) {
     // NOLINTBEGIN(cppcoreguidelines-pro-bounds-array-to-pointer-decay,hicpp-no-array-decay)
-    const auto compressor = keyvi::util::mapGet<std::string>(parameters, COMPRESSION_KEY, {});
     minimize_ = keyvi::util::mapGetBool(parameters, MINIMIZATION_KEY, true);
     const auto float_mode = keyvi::util::mapGet<std::string>(parameters, SINGLE_PRECISION_FLOAT_KEY, {});
     // NOLINTEND(cppcoreguidelines-pro-bounds-array-to-pointer-decay,hicpp-no-array-decay)
@@ -251,8 +389,7 @@ class JsonValueStore final : public JsonValueStoreMinimizationBase {
       single_precision_float_ = true;
     }
 
-    // stored with the user facing name, see CompressionAlgorithmFromName
-    compressor_ = CreateCompressor(compressor, &compression_name_);
+    CreateCompressor(parameters);
     compresses_ = compressor_->GetCompressionAlgorithm() != compression::CompressionAlgorithm::NO_COMPRESSION;
   }
 
@@ -311,13 +448,9 @@ class JsonValueStore final : public JsonValueStoreMinimizationBase {
   }
 
   void Write(std::ostream& stream) {
-    const ValueStoreProperties properties(0, values_buffer_size_, number_of_values_, number_of_unique_values_,
-                                          compression_name_, compressor_->GetFramePrefix());
-
-    properties.WriteAsJsonV2(stream);
-    TRACE("Wrote JSON header, stream at %d", stream.tellp());
-
+    WriteHeader(stream);
     values_extern_->Write(stream, values_buffer_size_);
+    WriteCompressionDictionary(stream);
   }
 
   [[nodiscard]] uint64_t GetFileVersionMin() const {
@@ -327,8 +460,6 @@ class JsonValueStore final : public JsonValueStoreMinimizationBase {
  private:
   // the one and only compressor used for all values
   std::unique_ptr<compression::CompressionStrategy> compressor_;
-  // the name of the compression stored in the value store properties
-  std::string compression_name_;
   bool single_precision_float_ = false;
   bool minimize_ = true;
   // false for an uncompressed ("raw") store
@@ -336,6 +467,42 @@ class JsonValueStore final : public JsonValueStoreMinimizationBase {
 
   compression::buffer_t string_buffer_;
   msgpack::sbuffer msgpack_buffer_;
+
+  /**
+   * Creates the compressor by its user facing name (e.g. "zlib", "zstd"), the name is stored in the value store
+   * properties, see CompressionAlgorithmFromName.
+   */
+  void CreateCompressor(const keyvi::util::parameters_t& parameters) {
+    // NOLINTBEGIN(cppcoreguidelines-pro-bounds-array-to-pointer-decay,hicpp-no-array-decay)
+    const auto name = keyvi::util::mapGet<std::string>(parameters, COMPRESSION_KEY, {});
+    // NOLINTEND(cppcoreguidelines-pro-bounds-array-to-pointer-decay,hicpp-no-array-decay)
+
+    if (boost::algorithm::to_lower_copy(name) == compression::ZstdDictCompressionStrategy::NAME) {
+      // binary, not converted
+      const auto dictionary = parameters.find(COMPRESSION_DICTIONARY_KEY);
+      if (dictionary == parameters.end() || dictionary->second.empty()) {
+        throw std::invalid_argument(std::string("compression ") + compression::ZstdDictCompressionStrategy::NAME +
+                                    " requires the parameter " + COMPRESSION_DICTIONARY_KEY);
+      }
+      compression_dictionary_ = dictionary->second;
+      compressor_ = std::make_unique<compression::ZstdDictCompressionStrategy>(compression_dictionary_);
+      compression_ = compressor_->name();
+      compression_prefix_ = compressor_->GetFramePrefix();
+      return;
+    }
+
+    compressor_.reset(compression::compression_strategy(name));
+    compression_ = compressor_->name();
+
+    // the compression is stored once for all values, so the format's own framing is not needed:
+    // zlib: header and checksum, zstd: magic number (stored as compression prefix)
+    if (compression_ == ZLIB_COMPRESSION_NAME) {
+      compressor_ = std::make_unique<compression::ZlibDeflateCompressionStrategy>();
+    } else if (compression_ == ZSTD_COMPRESSION_NAME) {
+      compressor_ = std::make_unique<compression::ZstdMagiclessCompressionStrategy>();
+    }
+    compression_prefix_ = compressor_->GetFramePrefix();
+  }
 
   uint64_t CreateNewValue(const char* data, const size_t size, const bool uncompressed) {
     const auto offset = static_cast<uint64_t>(values_buffer_size_);
@@ -401,13 +568,9 @@ class JsonValueStoreMerge final : public JsonValueStoreMinimizationBase {
   }
 
   void Write(std::ostream& stream) {
-    const ValueStoreProperties properties(0, values_buffer_size_, number_of_values_, number_of_unique_values_,
-                                          compression_, compression_prefix_);
-
-    properties.WriteAsJsonV2(stream);
-    TRACE("Wrote JSON header, stream at %d", stream.tellp());
-
+    WriteHeader(stream);
     values_extern_->Write(stream, values_buffer_size_);
+    WriteCompressionDictionary(stream);
   }
 
   [[nodiscard]] uint64_t GetFileVersionMin() const { return file_version_min_; }
@@ -430,7 +593,8 @@ class JsonValueStoreAppendMerge final : public JsonValueStoreBase {
       offsets_.push_back(values_buffer_size_);
       number_of_values_ += properties_.back().GetValueStoreProperties().GetNumberOfValues();
       number_of_unique_values_ += properties_.back().GetValueStoreProperties().GetNumberOfUniqueValues();
-      values_buffer_size_ += properties_.back().GetValueStoreProperties().GetSize();
+      // the compression dictionary (the same for all inputs) is stored once
+      values_buffer_size_ += properties_.back().GetValueStoreProperties().GetSize() - compression_dictionary_.size();
       file_version_min_ = std::max(file_version_min_, properties_.back().GetVersion());
     }
   }
@@ -442,15 +606,14 @@ class JsonValueStoreAppendMerge final : public JsonValueStoreBase {
   void CloseFeeding() {}
 
   void Write(std::ostream& stream) {
-    const ValueStoreProperties properties(0, values_buffer_size_, number_of_values_, number_of_unique_values_,
-                                          compression_, compression_prefix_);
-
-    properties.WriteAsJsonV2(stream);
-    TRACE("Wrote JSON header, stream at %d", stream.tellp());
+    WriteHeader(stream);
 
     for (size_t i = 0; i < input_files_.size(); ++i) {
-      CopyValueStorePayload(input_files_[i], properties_[i].GetValueStoreProperties(), &stream);
+      // the values without the compression dictionary
+      CopyValueStorePayload(input_files_[i], properties_[i].GetValueStoreProperties(), &stream,
+                            compression_dictionary_.size());
     }
+    WriteCompressionDictionary(stream);
   }
 
   [[nodiscard]] uint64_t GetFileVersionMin() const { return file_version_min_; }
@@ -469,15 +632,25 @@ class JsonValueStoreReader final : public IValueStoreReader {
   JsonValueStoreReader(boost::interprocess::file_mapping* file_mapping, const ValueStoreProperties& properties,
                        loading_strategy_types loading_strategy = loading_strategy_types::lazy)
       : IValueStoreReader(file_mapping, properties),
-        compression_algorithm_(CompressionAlgorithmFromName(properties.GetCompression())),
-        decompressor_(compression::decompressor_by_code(compression_algorithm_)),
-        compression_prefix_(properties.GetCompressionPrefix()) {
+        compression_algorithm_(CompressionAlgorithmFromName(properties.GetCompression())) {
     TRACE("JsonValueStoreReader construct");
 
-    // the prefix is given by the compression: the zstd1 magic number for zstd, none for the others
-    const std::string expected_prefix = compression_algorithm_ == compression::CompressionAlgorithm::ZSTD_MAGICLESS
-                                            ? compression::ZstdMagiclessCompressionStrategy::FramePrefix()
-                                            : std::string();
+    const SpecializedValueStoreProperties specialized_properties =
+        SpecializedValueStoreProperties::FromValueStoreProperties(properties);
+    compression_prefix_ = specialized_properties.compression_prefix;
+
+    const bool uses_dictionary = compression_algorithm_ == compression::CompressionAlgorithm::ZSTD_DICT_COMPRESSION;
+    if (!uses_dictionary) {
+      decompressor_ = compression::decompressor_by_code(compression_algorithm_);
+    }
+
+    // the prefix is given by the compression: the zstd1 magic number for zstd and zstd_dict, none for the others
+    std::string expected_prefix;
+    if (compression_algorithm_ == compression::CompressionAlgorithm::ZSTD_MAGICLESS) {
+      expected_prefix = compression::ZstdMagiclessCompressionStrategy::FramePrefix();
+    } else if (uses_dictionary) {
+      expected_prefix = compression::ZstdDictCompressionStrategy::FramePrefix();
+    }
     if (compression_prefix_ != expected_prefix) {
       throw std::invalid_argument("unsupported compression prefix for compression " + properties.GetCompression());
     }
@@ -494,6 +667,17 @@ class JsonValueStoreReader final : public IValueStoreReader {
     strings_region_->advise(advise);
 
     strings_ = static_cast<const char*>(strings_region_->get_address());
+
+    // the compression dictionary is stored at the end of the payload, after the values
+    if (uses_dictionary) {
+      const size_t dictionary_size = specialized_properties.compression_dictionary_size;
+      if (dictionary_size == 0) {
+        throw std::invalid_argument("file is corrupt: compression dictionary missing");
+      }
+      dictionary_decompressor_ = std::make_unique<compression::ZstdDictCompressionStrategy>(
+          // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+          std::string(strings_ + properties.GetSize() - dictionary_size, dictionary_size));
+    }
   }
 
   [[nodiscard]] value_store_t GetValueStoreType() const override { return value_store_t::JSON_V2; }
@@ -517,6 +701,11 @@ class JsonValueStoreReader final : public IValueStoreReader {
     bool uncompressed = false;
     const char* value_ptr = keyvi::util::decodeFlaggedVarIntString(
         strings_ + fsa_value, &value_size, &uncompressed);  // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+
+    // the compression dictionary is not part of the raw value, decompress
+    if (!uncompressed && dictionary_decompressor_) {
+      return static_cast<char>(compression::CompressionAlgorithm::NO_COMPRESSION) + Decompress(value_ptr, value_size);
+    }
 
     std::string raw_value;
     if (uncompressed) {
@@ -595,11 +784,16 @@ class JsonValueStoreReader final : public IValueStoreReader {
   const char* strings_ = nullptr;
   // all values use the same compression, stored in the value store properties
   compression::CompressionAlgorithm compression_algorithm_;
-  compression::decompress_func_t decompressor_;
-  // bytes left out at the start of every value (the zstd magic number), see ValueStoreProperties::GetCompressionPrefix
+  compression::decompress_func_t decompressor_ = nullptr;
+  // the decompressor for zstd_dict, holds the compression dictionary
+  std::unique_ptr<compression::CompressionStrategy> dictionary_decompressor_;
+  // bytes left out at the start of every value (the zstd magic number), see SpecializedValueStoreProperties
   std::string compression_prefix_;
 
   [[nodiscard]] std::string Decompress(const char* value_ptr, const size_t value_size) const {
+    if (dictionary_decompressor_) {
+      return dictionary_decompressor_->Decompress(value_ptr, value_size);
+    }
     return decompressor_(value_ptr, value_size);
   }
 

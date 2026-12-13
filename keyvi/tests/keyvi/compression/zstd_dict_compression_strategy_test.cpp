@@ -32,7 +32,7 @@ BOOST_AUTO_TEST_SUITE(ZstdDictCompressionStrategyTests)
 
 namespace {
 
-std::vector<char> TrainDictionary(const std::vector<std::string>& samples, size_t dict_capacity = 4096) {
+std::string TrainDictionary(const std::vector<std::string>& samples, size_t dict_capacity = 4096) {
   std::vector<char> combined;
   std::vector<size_t> sample_sizes;
   for (const auto& s : samples) {
@@ -40,7 +40,7 @@ std::vector<char> TrainDictionary(const std::vector<std::string>& samples, size_
     sample_sizes.push_back(s.size());
   }
 
-  std::vector<char> dict_buffer(dict_capacity);
+  std::string dict_buffer(dict_capacity, '\0');
   const size_t dict_size = ZDICT_trainFromBuffer(dict_buffer.data(), dict_buffer.size(), combined.data(),
                                                  sample_sizes.data(), static_cast<unsigned>(samples.size()));
   if (ZSTD_isError(dict_size) != 0U) {
@@ -63,7 +63,7 @@ BOOST_AUTO_TEST_CASE(CompressAndDecompress) {
   auto dict = TrainDictionary(samples);
   BOOST_REQUIRE(!dict.empty());
 
-  ZstdDictCompressionStrategy strategy(dict.data(), dict.size());
+  ZstdDictCompressionStrategy strategy(dict);
 
   const std::string input = "the quick brown fox jumps over the lazy dog 42";
   auto compressed = strategy.CompressWithCode(input);
@@ -84,7 +84,7 @@ BOOST_AUTO_TEST_CASE(CompressedSmallerThanPlainZstd) {
   auto dict = TrainDictionary(samples);
   BOOST_REQUIRE(!dict.empty());
 
-  ZstdDictCompressionStrategy dict_strategy(dict.data(), dict.size());
+  ZstdDictCompressionStrategy dict_strategy(dict);
 
   const std::string input = "the quick brown fox jumps over the lazy dog 99";
 
@@ -109,7 +109,7 @@ BOOST_AUTO_TEST_CASE(EmptyInput) {
   auto dict = TrainDictionary(samples);
   BOOST_REQUIRE(!dict.empty());
 
-  ZstdDictCompressionStrategy strategy(dict.data(), dict.size());
+  ZstdDictCompressionStrategy strategy(dict);
 
   const std::string input;
   auto compressed = strategy.CompressWithCode(input);
@@ -127,7 +127,7 @@ BOOST_AUTO_TEST_CASE(Name) {
   auto dict = TrainDictionary(samples);
   BOOST_REQUIRE(!dict.empty());
 
-  const ZstdDictCompressionStrategy strategy(dict.data(), dict.size());
+  const ZstdDictCompressionStrategy strategy(dict);
   BOOST_CHECK_EQUAL("zstd_dict", strategy.name());
   BOOST_CHECK_EQUAL(4, strategy.GetFileVersionMin());
 }
@@ -142,7 +142,7 @@ BOOST_AUTO_TEST_CASE(CompressWithAndWithoutCode) {
   auto dict = TrainDictionary(samples);
   BOOST_REQUIRE(!dict.empty());
 
-  ZstdDictCompressionStrategy strategy(dict.data(), dict.size());
+  ZstdDictCompressionStrategy strategy(dict);
 
   const std::string input = "the quick brown fox jumps over the lazy dog 42";
   const std::string with_code = strategy.CompressWithCode(input);
@@ -163,7 +163,7 @@ BOOST_AUTO_TEST_CASE(DecompressInvalidInput) {
   auto dict = TrainDictionary(samples);
   BOOST_REQUIRE(!dict.empty());
 
-  ZstdDictCompressionStrategy strategy(dict.data(), dict.size());
+  ZstdDictCompressionStrategy strategy(dict);
 
   const std::string input = "the quick brown fox jumps over the lazy dog 42";
 

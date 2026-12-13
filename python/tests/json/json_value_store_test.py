@@ -87,3 +87,35 @@ def test_merger_format_from_inputs(tmp_path, version, expected_type):
     assert value_store_type(merged_file) == expected_type
     d = Dictionary(merged_file)
     assert [d[k].value for k in "abc"] == [1, 3, 4]
+
+
+def compile_zstd_dict(tmp_path, dictionary):
+    params = {
+        "value_store_version": "2",
+        "compression": "zstd_dict",
+        "compression_dictionary": dictionary,
+    }
+    filename = compile_to(tmp_path / "zstd_dict.kv", params)
+
+    # reading does not need the compression dictionary, it is stored in the dictionary
+    d = Dictionary(filename)
+    assert value_store_type(filename) == JSON_V2
+    for key, value in VALUES.items():
+        assert d[key].value == value
+    value_store = d.statistics()["Value Store"]
+    assert value_store["__compression"] == "zstd_dict"
+    assert "specialized_value_store_properties" not in value_store
+
+
+def test_zstd_dict(tmp_path):
+    # any content is a valid zstd dictionary (raw content), a trained one compresses better
+    compile_zstd_dict(tmp_path, json.dumps(VALUES) * 10)
+
+
+def test_zstd_dict_binary(tmp_path):
+    compile_zstd_dict(tmp_path, bytes(range(256)) * 20)
+
+
+def test_zstd_dict_requires_dictionary():
+    with pytest.raises(ValueError, match="compression_dictionary"):
+        JsonDictionaryCompiler({"value_store_version": "2", "compression": "zstd_dict"})
