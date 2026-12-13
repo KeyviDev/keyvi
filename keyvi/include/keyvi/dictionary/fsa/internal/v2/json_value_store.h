@@ -184,21 +184,11 @@ class JsonValueStoreBase {
       return;
     }
 
-    if (compression != compression_ || properties.GetCompressionPrefix() != compression_prefix_) {
-      // same name: the prefixes differ, show them
-      const bool show_prefix = compression == compression_;
-      throw std::invalid_argument("Dictionaries must use the same compression, " + file_name + " uses " +
-                                  DescribeCompression(compression, properties.GetCompressionPrefix(), show_prefix) +
-                                  ", expected " + DescribeCompression(compression_, compression_prefix_, show_prefix));
+    // the prefix is given by the compression, see JsonValueStoreReader
+    if (compression != compression_) {
+      throw std::invalid_argument("Dictionaries must use the same compression, " + file_name + " uses " + compression +
+                                  ", expected " + compression_);
     }
-  }
-
-  static std::string DescribeCompression(const std::string& compression, const std::string& prefix,
-                                         const bool show_prefix) {
-    if (!show_prefix) {
-      return compression;
-    }
-    return compression + " (prefix " + (prefix.empty() ? "none" : ValueStoreProperties::ToHex(prefix)) + ")";
   }
 };
 
@@ -484,13 +474,12 @@ class JsonValueStoreReader final : public IValueStoreReader {
         compression_prefix_(properties.GetCompressionPrefix()) {
     TRACE("JsonValueStoreReader construct");
 
-    if (!compression_prefix_.empty()) {
-      if (compression_algorithm_ != compression::CompressionAlgorithm::ZSTD_MAGICLESS) {
-        throw std::invalid_argument("unsupported compression prefix for compression " + properties.GetCompression());
-      }
-      // shortcut: the prefix is the zstd1 magic number, the magicless decoder can be used directly,
-      // otherwise (e.g. a different frame format) prepend the stored prefix and use a standard zstd decoder
-      decompress_with_prefix_ = compression_prefix_ != compression::ZstdMagiclessCompressionStrategy::FramePrefix();
+    // the prefix is given by the compression: the zstd1 magic number for zstd, none for the others
+    const std::string expected_prefix = compression_algorithm_ == compression::CompressionAlgorithm::ZSTD_MAGICLESS
+                                            ? compression::ZstdMagiclessCompressionStrategy::FramePrefix()
+                                            : std::string();
+    if (compression_prefix_ != expected_prefix) {
+      throw std::invalid_argument("unsupported compression prefix for compression " + properties.GetCompression());
     }
 
     const boost::interprocess::map_options_t map_options =
@@ -535,10 +524,9 @@ class JsonValueStoreReader final : public IValueStoreReader {
       raw_value.push_back(static_cast<char>(compression::CompressionAlgorithm::NO_COMPRESSION));
     } else if (compression_algorithm_ == compression::CompressionAlgorithm::ZSTD_MAGICLESS) {
       // complete the zstd frame with the prefix
-      const std::string& prefix = ZstdFramePrefix();
-      raw_value.reserve(value_size + prefix.size() + 1);
+      raw_value.reserve(value_size + compression_prefix_.size() + 1);
       raw_value.push_back(static_cast<char>(compression::CompressionAlgorithm::ZSTD_COMPRESSION));
-      raw_value.append(prefix);
+      raw_value.append(compression_prefix_);
     } else {
       raw_value.reserve(value_size + 1);
       raw_value.push_back(static_cast<char>(compression_algorithm_));
@@ -563,17 +551,16 @@ class JsonValueStoreReader final : public IValueStoreReader {
       return compression::cached_compression_strategy_by_code(compression_algorithm)->Compress(value_ptr, value_size);
     }
 
-    if (compression_algorithm == compression_algorithm_ && !decompress_with_prefix_) {
+    if (compression_algorithm == compression_algorithm_) {
       return {value_ptr, value_size};
     }
 
     // a complete zstd frame: prepend the prefix, no need to recompress
     if (compression_algorithm == compression::CompressionAlgorithm::ZSTD_COMPRESSION &&
         compression_algorithm_ == compression::CompressionAlgorithm::ZSTD_MAGICLESS) {
-      const std::string& prefix = ZstdFramePrefix();
       std::string frame;
-      frame.reserve(prefix.size() + value_size);
-      frame.append(prefix).append(value_ptr, value_size);
+      frame.reserve(compression_prefix_.size() + value_size);
+      frame.append(compression_prefix_).append(value_ptr, value_size);
       return frame;
     }
 
@@ -609,21 +596,10 @@ class JsonValueStoreReader final : public IValueStoreReader {
   // all values use the same compression, stored in the value store properties
   compression::CompressionAlgorithm compression_algorithm_;
   compression::decompress_func_t decompressor_;
-  // bytes left out at the start of every value, see ValueStoreProperties::GetCompressionPrefix
+  // bytes left out at the start of every value (the zstd magic number), see ValueStoreProperties::GetCompressionPrefix
   std::string compression_prefix_;
-  // true if the prefix must be prepended for decompression, false if the shortcut (decompressor_) can be used
-  bool decompress_with_prefix_ = false;
-  // the frame prefix for zstd: the stored one or, if not stored, the zstd magic number
-  std::string zstd_magic_ = compression::ZstdMagiclessCompressionStrategy::FramePrefix();
-
-  [[nodiscard]] const std::string& ZstdFramePrefix() const {
-    return decompress_with_prefix_ ? compression_prefix_ : zstd_magic_;
-  }
 
   [[nodiscard]] std::string Decompress(const char* value_ptr, const size_t value_size) const {
-    if (decompress_with_prefix_) {
-      return compression::ZstdCompressionStrategy::DoDecompressWithPrefix(compression_prefix_, value_ptr, value_size);
-    }
     return decompressor_(value_ptr, value_size);
   }
 
