@@ -65,16 +65,10 @@ BOOST_AUTO_TEST_CASE(compression_property) {
   }
 }
 
-BOOST_AUTO_TEST_CASE(compression_prefix) {
-  // all byte values, including 0 and > 0x7f
-  std::string prefix;
-  for (int i = 0; i < 256; ++i) {
-    prefix.push_back(static_cast<char>(i));
-  }
-
-  for (const std::string& compression_prefix : {std::string(), std::string("\x28\xb5\x2f\xfd", 4), prefix}) {
-    const ValueStoreProperties properties(0, 1, 2, 3, "zstd_magicless", compression_prefix);
-    BOOST_CHECK_EQUAL(compression_prefix, properties.GetCompressionPrefix());
+BOOST_AUTO_TEST_CASE(specialized_value_store_properties) {
+  for (const std::string& specialized : {std::string(), std::string(R"({"a":"1","b":"\u0000"})")}) {
+    const ValueStoreProperties properties(0, 1, 2, 3, "zstd", specialized);
+    BOOST_CHECK_EQUAL(specialized, properties.GetSpecializedValueStoreProperties());
 
     std::stringstream stream;
     properties.WriteAsJsonV2(stream);
@@ -82,20 +76,18 @@ BOOST_AUTO_TEST_CASE(compression_prefix) {
     stream.seekg(0);
 
     const ValueStoreProperties read_properties = ValueStoreProperties::FromJson(stream);
-    BOOST_CHECK_EQUAL(compression_prefix, read_properties.GetCompressionPrefix());
-    BOOST_CHECK_EQUAL("zstd_magicless", read_properties.GetCompression());
+    BOOST_CHECK_EQUAL(specialized, read_properties.GetSpecializedValueStoreProperties());
+    BOOST_CHECK_EQUAL("zstd", read_properties.GetCompression());
 
-    const std::string statistics = properties.GetStatistics();
-    BOOST_CHECK_EQUAL(compression_prefix.empty(), statistics.find(COMPRESSION_PREFIX_PROPERTY) == std::string::npos);
+    // not part of the statistics
+    BOOST_CHECK(properties.GetStatistics().find(SPECIALIZED_VALUE_STORE_PROPERTY) == std::string::npos);
   }
 
-  const ValueStoreProperties magic(0, 1, 2, 3, "zstd_magicless", std::string("\x28\xb5\x2f\xfd", 4));
-  BOOST_CHECK(magic.GetStatistics().find("\"__compression_prefix\":\"28b52ffd\"") != std::string::npos);
-
-  // invalid hex or not a string
-  for (const std::string& invalid :
-       {std::string("\"abc\""), std::string("\"zz\""), std::string("1234"), std::string("[]"), std::string("null")}) {
-    BOOST_CHECK_THROW(ReadProperties(R"({"size":"1","__compression_prefix":)" + invalid + "}"), std::invalid_argument);
+  // not a string: the file is corrupt
+  for (const char* invalid : {"42", "[]", "{}", "null", "true"}) {
+    BOOST_CHECK_THROW(
+        ReadProperties(std::string(R"({"size":"1","specialized_value_store_properties":)") + invalid + "}"),
+        std::invalid_argument);
   }
 }
 
