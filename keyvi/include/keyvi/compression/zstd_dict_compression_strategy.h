@@ -18,6 +18,11 @@
 #ifndef KEYVI_COMPRESSION_ZSTD_DICT_COMPRESSION_STRATEGY_H_
 #define KEYVI_COMPRESSION_ZSTD_DICT_COMPRESSION_STRATEGY_H_
 
+// ZSTD_createDDict_byReference is part of the experimental API, the section of zstd.h is included separately, even if
+// zstd.h has been included before
+#ifndef ZSTD_STATIC_LINKING_ONLY
+#define ZSTD_STATIC_LINKING_ONLY
+#endif
 #include <zstd.h>
 
 #include <cstddef>
@@ -48,14 +53,23 @@ constexpr int DEFAULT_ZSTD_COMPRESSION_LEVEL = ZSTD_DEFAULT_CLEVEL;
 struct ZstdDictCompressionStrategy final : public CompressionStrategy {
   static constexpr const char* NAME = "zstd_dict";
 
-  /** for compression and decompression, keeps a copy of the dictionary to create the compression dictionary */
+  /** for compression and decompression, keeps the dictionary to create the compression dictionary */
   explicit ZstdDictCompressionStrategy(std::string dictionary)
       : dictionary_(std::move(dictionary)),
         ddict_(CreateDecompressionDictionary(dictionary_.data(), dictionary_.size())) {}
 
-  /** for decompression only (readers), does not keep a copy of the dictionary */
+  /**
+   * for decompression only (readers), references the dictionary (e.g. memory mapped), which must outlive the strategy
+   */
   ZstdDictCompressionStrategy(const char* dictionary, const size_t size)
       : ddict_(CreateDecompressionDictionary(dictionary, size)) {}
+
+  // the decompression dictionary references the dictionary
+  ZstdDictCompressionStrategy(const ZstdDictCompressionStrategy&) = delete;
+  ZstdDictCompressionStrategy& operator=(const ZstdDictCompressionStrategy&) = delete;
+  ZstdDictCompressionStrategy(ZstdDictCompressionStrategy&&) = delete;
+  ZstdDictCompressionStrategy& operator=(ZstdDictCompressionStrategy&&) = delete;
+  ~ZstdDictCompressionStrategy() override = default;
 
   void DoCompress(buffer_t* buffer, size_t offset, const char* raw, size_t raw_size) override {
     static constexpr size_t PREFIX_SIZE = 4;
@@ -131,7 +145,9 @@ struct ZstdDictCompressionStrategy final : public CompressionStrategy {
 
   static std::unique_ptr<ZSTD_DDict, decltype(&ZSTD_freeDDict)> CreateDecompressionDictionary(const char* dictionary,
                                                                                               const size_t size) {
-    std::unique_ptr<ZSTD_DDict, decltype(&ZSTD_freeDDict)> ddict(ZSTD_createDDict(dictionary, size), &ZSTD_freeDDict);
+    // references the dictionary instead of copying it, only the decoding tables are allocated
+    std::unique_ptr<ZSTD_DDict, decltype(&ZSTD_freeDDict)> ddict(ZSTD_createDDict_byReference(dictionary, size),
+                                                                 &ZSTD_freeDDict);
     if (!ddict) {
       throw std::invalid_argument("invalid zstd dictionary");
     }
