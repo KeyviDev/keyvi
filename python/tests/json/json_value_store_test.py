@@ -72,6 +72,34 @@ def test_secondary_key_json2(tmp_path):
     assert d.get("my_key", {"user_id": "2"}).value == {"a": 3}
 
 
+def test_secondary_key_zstd_dict(tmp_path):
+    values = {
+        f"key{i}": {"title": f"some product title number {i}", "price": i}
+        for i in range(50)
+    }
+    c = SecondaryKeyJsonDictionaryCompiler(
+        ["user_id"],
+        {
+            "value_store_version": "2",
+            "compression": "zstd_dict",
+            "compression_dictionary": json.dumps(list(values.values())) * 10,
+        },
+    )
+    for i, (key, value) in enumerate(values.items()):
+        c.add(key, {"user_id": str(i % 3)}, json.dumps(value))
+    c.compile()
+    filename = str(tmp_path / "sk_zstd_dict.kv")
+    c.write_to_file(filename)
+
+    assert value_store_type(filename) == JSON_V2
+    d = SecondaryKeyDictionary(filename)
+    assert d.statistics()["Value Store"]["__compression"] == "zstd_dict"
+    for i, (key, value) in enumerate(values.items()):
+        assert d.get(key, {"user_id": str(i % 3)}).value == value
+    # another secondary key value does not match
+    assert d.get("key0", {"user_id": "1"}) is None
+
+
 @pytest.mark.parametrize(("version", "expected_type"), [("1", JSON), ("2", JSON_V2)])
 def test_merger_format_from_inputs(tmp_path, version, expected_type):
     params = {"value_store_version": version}
