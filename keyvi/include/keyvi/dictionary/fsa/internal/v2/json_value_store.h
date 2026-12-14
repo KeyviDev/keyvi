@@ -560,7 +560,7 @@ class JsonValueStoreReader final : public IValueStoreReader {
     if (dictionary_size > 0) {
       dictionary_decompressor_ = std::make_unique<compression::ZstdDictCompressionStrategy>(
           // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic)
-          std::string(strings_ + properties.GetSize() - dictionary_size, dictionary_size));
+          strings_ + properties.GetSize() - dictionary_size, dictionary_size);
     } else {
       decompressor_ = compression::decompressor_by_code(compression_algorithm_);
     }
