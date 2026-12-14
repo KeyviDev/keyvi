@@ -74,6 +74,27 @@ BOOST_AUTO_TEST_CASE(CompressAndDecompress) {
   BOOST_CHECK_EQUAL(input, decompressed);
 }
 
+BOOST_AUTO_TEST_CASE(DecompressionOnly) {
+  std::vector<std::string> samples;
+  samples.reserve(200);
+  for (int i = 0; i < 200; ++i) {
+    samples.push_back("the quick brown fox jumps over the lazy dog " + std::to_string(i));
+  }
+
+  auto dict = TrainDictionary(samples);
+  BOOST_REQUIRE(!dict.empty());
+
+  ZstdDictCompressionStrategy strategy(dict);
+  const std::string input = "the quick brown fox jumps over the lazy dog 42";
+  const std::string compressed = strategy.CompressWithCode(input);
+
+  // does not keep a copy of the dictionary
+  ZstdDictCompressionStrategy decompressor(dict.data(), dict.size());
+  dict.assign(dict.size(), '\0');
+  BOOST_CHECK_EQUAL(input, decompressor.DecompressWithCode(compressed.data(), compressed.size()));
+  BOOST_CHECK_THROW(decompressor.CompressWithCode(input), std::logic_error);
+}
+
 BOOST_AUTO_TEST_CASE(CompressedSmallerThanPlainZstd) {
   std::vector<std::string> samples;
   samples.reserve(200);
