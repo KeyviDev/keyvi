@@ -146,10 +146,10 @@ BOOST_AUTO_TEST_CASE(hash_of_transitions) {
   // a target that zeroes an operand of the multiplication must not erase the previous transitions
   UnpackedState<SparseArrayPersistence<>> u8(&p);
   u8.Add(64, 1);
-  u8.Add(65, keyvi::util::hash_constants::kSecret1);
+  u8.Add(65, keyvi::util::hash_constants::SECRET_1);
   UnpackedState<SparseArrayPersistence<>> u9(&p);
   u9.Add(64, 2);
-  u9.Add(65, keyvi::util::hash_constants::kSecret1);
+  u9.Add(65, keyvi::util::hash_constants::SECRET_1);
   BOOST_CHECK(u8.GetHashcode() != u9.GetHashcode());
 }
 

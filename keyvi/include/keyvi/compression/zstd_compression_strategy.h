@@ -126,7 +126,7 @@ struct ZstdCompressionStrategy final : public CompressionStrategy {
     struct ReleaseLargeBuffer {
       std::string* buffer;
       ~ReleaseLargeBuffer() {
-        if (buffer->capacity() > kMaxRetainedFrameBufferSize) {
+        if (buffer->capacity() > MAX_RETAINED_FRAME_BUFFER_SIZE) {
           std::string().swap(*buffer);
         }
       }
@@ -137,7 +137,7 @@ struct ZstdCompressionStrategy final : public CompressionStrategy {
   }
 
   /** maximum size of the frame buffer kept per thread for DoDecompressWithPrefix */
-  static constexpr size_t kMaxRetainedFrameBufferSize = size_t{1024} * 1024;
+  static constexpr size_t MAX_RETAINED_FRAME_BUFFER_SIZE = size_t{1024} * 1024;
 
   [[nodiscard]] CompressionAlgorithm GetCompressionAlgorithm() const override { return ZSTD_COMPRESSION; }
 
@@ -203,7 +203,7 @@ struct ZstdMagiclessCompressionStrategy final : public CompressionStrategy {
   [[nodiscard]] std::string GetFramePrefix() const override { return FramePrefix(); }
 
   void DoCompress(buffer_t* buffer, size_t offset, const char* raw, size_t raw_size) override {
-    static constexpr size_t kPrefixSize = 4;
+    static constexpr size_t PREFIX_SIZE = 4;
     size_t output_length = ZSTD_compressBound(raw_size);
     buffer->resize(output_length + offset);
 
@@ -217,15 +217,15 @@ struct ZstdMagiclessCompressionStrategy final : public CompressionStrategy {
       throw std::runtime_error(std::string("zstd magicless compression failed: ") + ZSTD_getErrorName(output_length));
       // GCOVR_EXCL_STOP
     }
-    if (output_length < kPrefixSize || std::memcmp(frame, FramePrefix().data(), kPrefixSize) != 0) {
+    if (output_length < PREFIX_SIZE || std::memcmp(frame, FramePrefix().data(), PREFIX_SIZE) != 0) {
       // GCOVR_EXCL_START
       throw std::runtime_error("zstd magicless compression failed: unexpected frame format");
       // GCOVR_EXCL_STOP
     }
 
     // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic)
-    std::memmove(frame, frame + kPrefixSize, output_length - kPrefixSize);
-    buffer->resize(offset + output_length - kPrefixSize);
+    std::memmove(frame, frame + PREFIX_SIZE, output_length - PREFIX_SIZE);
+    buffer->resize(offset + output_length - PREFIX_SIZE);
   }
 
  private:

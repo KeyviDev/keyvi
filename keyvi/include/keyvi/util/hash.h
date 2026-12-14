@@ -34,10 +34,10 @@ namespace keyvi::util {
 
 namespace hash_constants {
 // 64-bit odd constants with a balanced number of set bits (taken from wyhash)
-constexpr uint64_t kSecret0 = 0xa0761d6478bd642fULL;
-constexpr uint64_t kSecret1 = 0xe7037ed1a0b428dbULL;
-constexpr uint64_t kSecret2 = 0x8ebc6af09c88c6e3ULL;
-constexpr uint64_t kGoldenRatio = 0x9E3779B97F4A7C15ULL;
+constexpr uint64_t SECRET_0 = 0xa0761d6478bd642fULL;
+constexpr uint64_t SECRET_1 = 0xe7037ed1a0b428dbULL;
+constexpr uint64_t SECRET_2 = 0x8ebc6af09c88c6e3ULL;
+constexpr uint64_t GOLDEN_RATIO = 0x9E3779B97F4A7C15ULL;
 }  // namespace hash_constants
 
 /**
@@ -76,12 +76,12 @@ inline uint64_t Read32(const char* ptr) {
 // reading a byte buffer at computed positions requires pointer arithmetic
 // NOLINTBEGIN(cppcoreguidelines-pro-bounds-pointer-arithmetic)
 inline uint64_t HashBytes(const char* data, size_t size) {
-  using hash_constants::kSecret0;
-  using hash_constants::kSecret1;
+  using hash_constants::SECRET_0;
+  using hash_constants::SECRET_1;
   using hash_internal::Read32;
   using hash_internal::Read64;
 
-  uint64_t hash = kSecret0 ^ size;
+  uint64_t hash = SECRET_0 ^ size;
   uint64_t first = 0;
   uint64_t second = 0;
 
@@ -102,7 +102,7 @@ inline uint64_t HashBytes(const char* data, size_t size) {
     size_t remaining = size;
     while (remaining > 16) {
       // xor the previous state back in, a zero operand would otherwise erase it
-      hash ^= MultiplyFold(Read64(data) ^ kSecret1, Read64(data + 8) ^ hash);
+      hash ^= MultiplyFold(Read64(data) ^ SECRET_1, Read64(data + 8) ^ hash);
       data += 16;
       remaining -= 16;
     }
@@ -111,7 +111,7 @@ inline uint64_t HashBytes(const char* data, size_t size) {
     second = Read64(data + remaining - 8);
   }
 
-  return MultiplyFold(kSecret1 ^ size, hash ^ MultiplyFold(first ^ kSecret1, second ^ hash));
+  return MultiplyFold(SECRET_1 ^ size, hash ^ MultiplyFold(first ^ SECRET_1, second ^ hash));
 }
 // NOLINTEND(cppcoreguidelines-pro-bounds-pointer-arithmetic)
 
@@ -121,16 +121,16 @@ inline uint64_t HashBytes(const char* data, size_t size) {
  * Usage: hash = HashSeed(...); hash = HashCombine(hash, a, b) for each pair; HashFinalize(hash).
  */
 inline uint64_t HashSeed(uint64_t seed) {
-  return hash_constants::kGoldenRatio ^ seed;
+  return hash_constants::GOLDEN_RATIO ^ seed;
 }
 
 inline uint64_t HashCombine(uint64_t hash, uint64_t first, uint64_t second) {
   // xor the previous state back in, a zero operand would otherwise erase it
-  return hash ^ MultiplyFold(hash ^ first ^ hash_constants::kSecret0, second ^ hash_constants::kSecret1);
+  return hash ^ MultiplyFold(hash ^ first ^ hash_constants::SECRET_0, second ^ hash_constants::SECRET_1);
 }
 
 inline uint64_t HashFinalize(uint64_t hash) {
-  return MultiplyFold(hash, hash_constants::kSecret2);
+  return MultiplyFold(hash, hash_constants::SECRET_2);
 }
 
 }  // namespace keyvi::util

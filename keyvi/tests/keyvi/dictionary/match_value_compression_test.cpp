@@ -34,7 +34,7 @@
 namespace keyvi::dictionary {
 
 namespace {
-constexpr std::array<compression::CompressionAlgorithm, 6> kAlgorithms = {
+constexpr std::array<compression::CompressionAlgorithm, 6> ALGORITHMS = {
     compression::NO_COMPRESSION,   compression::ZLIB_COMPRESSION, compression::SNAPPY_COMPRESSION,
     compression::ZSTD_COMPRESSION, compression::ZLIB_DEFLATE,     compression::ZSTD_MAGICLESS};
 
@@ -46,7 +46,7 @@ void CheckMsgPackedValues(const Match& match) {
   const std::string raw_value = match.GetRawValueAsString();
   BOOST_CHECK_EQUAL(msgpacked_value, compression::decompress(raw_value.data(), raw_value.size()));
 
-  for (const auto algorithm : kAlgorithms) {
+  for (const auto algorithm : ALGORITHMS) {
     const std::string compressed = match.GetMsgPackedValueAsString(algorithm);
     BOOST_CHECK_EQUAL(msgpacked_value,
                       compression::decompressor_by_code(algorithm)(compressed.data(), compressed.size()));
