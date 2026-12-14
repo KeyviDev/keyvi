@@ -555,7 +555,14 @@ BOOST_AUTO_TEST_CASE(zstd_dict) {
       const std::string packed = compression::decompressor_by_code(code)(compressed.data(), compressed.size());
       BOOST_CHECK_EQUAL(json, keyvi::util::MsgpackToJson(packed.data(), packed.size()));
     }
+    // the frame can not be decoded without the dictionary
+    BOOST_CHECK_THROW(
+        (void)reader->GetMsgPackedValueAsString(offset, compression::CompressionAlgorithm::ZSTD_DICT_COMPRESSION),
+        std::invalid_argument);
   }
+
+  // the dictionary can not be read from a missing file
+  BOOST_CHECK_THROW(ReadCompressionDictionary(file.GetFileName() + ".missing", properties), std::invalid_argument);
 }
 
 BOOST_AUTO_TEST_CASE(zstd_dict_parameter) {
