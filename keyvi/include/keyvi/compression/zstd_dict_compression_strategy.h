@@ -48,17 +48,21 @@ constexpr int DEFAULT_ZSTD_COMPRESSION_LEVEL = ZSTD_DEFAULT_CLEVEL;
 struct ZstdDictCompressionStrategy final : public CompressionStrategy {
   static constexpr const char* NAME = "zstd_dict";
 
+  /** for compression and decompression, keeps a copy of the dictionary to create the compression dictionary */
   explicit ZstdDictCompressionStrategy(std::string dictionary)
       : dictionary_(std::move(dictionary)),
-        ddict_(ZSTD_createDDict(dictionary_.data(), dictionary_.size()), &ZSTD_freeDDict) {
-    if (!ddict_) {
-      throw std::invalid_argument("invalid zstd dictionary");
-    }
-  }
+        ddict_(CreateDecompressionDictionary(dictionary_.data(), dictionary_.size())) {}
+
+  /** for decompression only (readers), does not keep a copy of the dictionary */
+  ZstdDictCompressionStrategy(const char* dictionary, const size_t size)
+      : ddict_(CreateDecompressionDictionary(dictionary, size)) {}
 
   void DoCompress(buffer_t* buffer, size_t offset, const char* raw, size_t raw_size) override {
     static constexpr size_t PREFIX_SIZE = 4;
     if (!cctx_) {
+      if (dictionary_.empty()) {
+        throw std::logic_error("zstd dict compression strategy created for decompression only");
+      }
       InitializeCompression();
     }
 
@@ -124,6 +128,15 @@ struct ZstdDictCompressionStrategy final : public CompressionStrategy {
   std::unique_ptr<ZSTD_DDict, decltype(&ZSTD_freeDDict)> ddict_;
   std::unique_ptr<ZSTD_CCtx, decltype(&ZSTD_freeCCtx)> cctx_{nullptr, &ZSTD_freeCCtx};
   std::unique_ptr<ZSTD_CDict, decltype(&ZSTD_freeCDict)> cdict_{nullptr, &ZSTD_freeCDict};
+
+  static std::unique_ptr<ZSTD_DDict, decltype(&ZSTD_freeDDict)> CreateDecompressionDictionary(const char* dictionary,
+                                                                                              const size_t size) {
+    std::unique_ptr<ZSTD_DDict, decltype(&ZSTD_freeDDict)> ddict(ZSTD_createDDict(dictionary, size), &ZSTD_freeDDict);
+    if (!ddict) {
+      throw std::invalid_argument("invalid zstd dictionary");
+    }
+    return ddict;
+  }
 
   std::string DecompressFrame(const char* frame, const size_t size) const {
     // unsigned long long: the sentinel values do not fit into size_t on 32 bit platforms
