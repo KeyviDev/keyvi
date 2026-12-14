@@ -143,9 +143,16 @@ inline size_t CheckSpecializedProperties(const ValueStoreProperties& properties)
 inline std::string ReadCompressionDictionary(const std::string& file_name, const ValueStoreProperties& properties) {
   // the payload is complete, checked when reading the value store properties
   std::string dictionary(CheckSpecializedProperties(properties), '\0');
+  if (dictionary.empty()) {
+    return dictionary;
+  }
+
   std::ifstream in_stream(file_name, std::ios::binary);
   in_stream.seekg(static_cast<std::streamoff>(properties.GetOffset() + properties.GetSize() - dictionary.size()));
   in_stream.read(dictionary.data(), static_cast<std::streamsize>(dictionary.size()));
+  if (!in_stream) {
+    throw std::invalid_argument("failed to read the compression dictionary from " + file_name);
+  }
   return dictionary;
 }
 
@@ -606,6 +613,11 @@ class JsonValueStoreReader final : public IValueStoreReader {
   [[nodiscard]] std::string GetMsgPackedValueAsString(
       uint64_t fsa_value, const compression::CompressionAlgorithm compression_algorithm =
                               compression::CompressionAlgorithm::NO_COMPRESSION) const override {
+    // the frame can not be decoded without the dictionary, consistent with values stored uncompressed
+    if (compression_algorithm == compression::CompressionAlgorithm::ZSTD_DICT_COMPRESSION) {
+      throw std::invalid_argument("zstd dictionary compression is not supported for re-compression");
+    }
+
     size_t value_size = 0;
     bool uncompressed = false;
     const char* value_ptr = keyvi::util::decodeFlaggedVarIntString(

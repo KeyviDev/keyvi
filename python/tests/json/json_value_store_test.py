@@ -147,3 +147,15 @@ def test_zstd_dict_binary(tmp_path):
 def test_zstd_dict_requires_dictionary():
     with pytest.raises(ValueError, match="compression_dictionary"):
         JsonDictionaryCompiler({"value_store_version": "2", "compression": "zstd_dict"})
+
+
+def test_merge_different_compression(tmp_path):
+    params = {"value_store_version": "2"}
+    file_1 = compile_to(tmp_path / "1.kv", {**params, "compression": "zstd"})
+    file_2 = compile_to(tmp_path / "2.kv", {**params, "compression": "zlib"})
+
+    merger = JsonDictionaryMerger()
+    merger.add(file_1)
+    merger.add(file_2)
+    with pytest.raises(ValueError, match="same compression"):
+        merger.merge(str(tmp_path / "merged.kv"))
