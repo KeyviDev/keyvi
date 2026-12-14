@@ -35,7 +35,7 @@ repos:
       - id: trailing-whitespace
         exclude: '^(.*\.svg)$'
   - repo: https://github.com/charliermarsh/ruff-pre-commit
-    rev: "v0.17.6"
+    rev: "v0.17.7"
     hooks:
       - id: ruff-check
       - id: ruff-format
