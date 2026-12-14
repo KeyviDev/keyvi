@@ -472,9 +472,9 @@ void CheckValues(Index* index, const std::map<std::string, std::string>& expecte
 }
 
 // the format of the segments, given by the index compiler
-constexpr value_store_t kSegmentType = dictionary::JsonDictionaryIndexCompiler::GetValueStoreType();
+constexpr value_store_t SEGMENT_TYPE = dictionary::JsonDictionaryIndexCompiler::GetValueStoreType();
 // the format this keyvi version does not write
-constexpr value_store_t kOtherType = kSegmentType == value_store_t::JSON ? value_store_t::JSON_V2 : value_store_t::JSON;
+constexpr value_store_t OTHER_TYPE = SEGMENT_TYPE == value_store_t::JSON ? value_store_t::JSON_V2 : value_store_t::JSON;
 
 std::string ReadToc(const boost::filesystem::path& path) {
   std::ifstream in((path / "index.toc").string());
@@ -514,7 +514,7 @@ void value_store_version_test(const keyvi::util::parameters_t& params) {
     const auto path = TempIndexPath();
     std::map<std::string, std::string> expected;
     CreateIndex(path, params, &expected);
-    BOOST_CHECK(ReadToc(path).find(TocVersion(kSegmentType)) != std::string::npos);
+    BOOST_CHECK(ReadToc(path).find(TocVersion(SEGMENT_TYPE)) != std::string::npos);
     {
       Index index(path.string(), params);
       CheckValues(&index, expected, {});
@@ -522,12 +522,12 @@ void value_store_version_test(const keyvi::util::parameters_t& params) {
       // deletes are applied asynchronously
       index.Flush();
       expected.erase("key1_5");
-      BOOST_CHECK(AllSegmentsOfType(&index, kSegmentType));
+      BOOST_CHECK(AllSegmentsOfType(&index, SEGMENT_TYPE));
       index.ForceMerge(1);
-      BOOST_CHECK(AllSegmentsOfType(&index, kSegmentType));
+      BOOST_CHECK(AllSegmentsOfType(&index, SEGMENT_TYPE));
       CheckValues(&index, expected, {"key1_5"});
     }
-    BOOST_CHECK(ReadToc(path).find(TocVersion(kSegmentType)) != std::string::npos);
+    BOOST_CHECK(ReadToc(path).find(TocVersion(SEGMENT_TYPE)) != std::string::npos);
     boost::filesystem::remove_all(path);
   }
 
@@ -535,12 +535,12 @@ void value_store_version_test(const keyvi::util::parameters_t& params) {
   {
     const auto path = TempIndexPath();
     boost::filesystem::create_directory(path);
-    WriteToc(path, "{" + TocVersion(kOtherType) + R"(,"files":[]})");
+    WriteToc(path, "{" + TocVersion(OTHER_TYPE) + R"(,"files":[]})");
     BOOST_CHECK_EXCEPTION(Index(path.string(), params), std::invalid_argument, [](const std::invalid_argument& e) {
       return std::string(e.what()) == "index has value store version " +
-                                          dictionary::fsa::internal::JsonFormatVersion(kOtherType) +
+                                          dictionary::fsa::internal::JsonFormatVersion(OTHER_TYPE) +
                                           ", this keyvi version supports value store version " +
-                                          dictionary::fsa::internal::JsonFormatVersion(kSegmentType);
+                                          dictionary::fsa::internal::JsonFormatVersion(SEGMENT_TYPE);
     });
     boost::filesystem::remove_all(path);
   }
@@ -551,10 +551,10 @@ void value_store_version_test(const keyvi::util::parameters_t& params) {
     std::map<std::string, std::string> expected;
     CreateIndex(path, params, &expected);
     std::string content = ReadToc(path);
-    const std::string version = TocVersion(kSegmentType) + ",";
+    const std::string version = TocVersion(SEGMENT_TYPE) + ",";
     BOOST_REQUIRE(content.find(version) != std::string::npos);
     WriteToc(path, content.erase(content.find(version), version.size()));
-    if (kSegmentType == value_store_t::JSON) {
+    if (SEGMENT_TYPE == value_store_t::JSON) {
       Index index(path.string(), params);
       CheckValues(&index, expected, {});
     } else {

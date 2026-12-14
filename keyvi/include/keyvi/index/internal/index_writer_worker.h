@@ -74,7 +74,7 @@ namespace internal {
 class IndexWriterWorker final {
   using compiler_t = std::shared_ptr<dictionary::JsonDictionaryIndexCompiler>;
   // the format of the segments, only an index of this format can be opened
-  static constexpr dictionary::fsa::internal::value_store_t kSegmentValueStoreType =
+  static constexpr dictionary::fsa::internal::value_store_t SEGMENT_VALUE_STORE_TYPE =
       dictionary::JsonDictionaryIndexCompiler::GetValueStoreType();
   struct IndexPayload {
     explicit IndexPayload(const std::string& index_directory, const keyvi::util::parameters_t& params)
@@ -435,11 +435,11 @@ class IndexWriterWorker final {
         throw std::invalid_argument(std::string("index toc is corrupt: ") + e.what());
       }
     }
-    if (value_store_type != kSegmentValueStoreType) {
+    if (value_store_type != SEGMENT_VALUE_STORE_TYPE) {
       throw std::invalid_argument("index has value store version " +
                                   dictionary::fsa::internal::JsonFormatVersion(value_store_type) +
                                   ", this keyvi version supports value store version " +
-                                  dictionary::fsa::internal::JsonFormatVersion(kSegmentValueStoreType));
+                                  dictionary::fsa::internal::JsonFormatVersion(SEGMENT_VALUE_STORE_TYPE));
     }
 
     TRACE("reading segments");
@@ -523,7 +523,7 @@ class IndexWriterWorker final {
 
       writer.StartObject();
       writer.Key(VALUE_STORE_VERSION_KEY);
-      writer.String(dictionary::fsa::internal::JsonFormatVersion(kSegmentValueStoreType));
+      writer.String(dictionary::fsa::internal::JsonFormatVersion(SEGMENT_VALUE_STORE_TYPE));
       writer.Key("files");
       writer.StartArray();
       for (const auto& s : *(payload->segments_)) {
