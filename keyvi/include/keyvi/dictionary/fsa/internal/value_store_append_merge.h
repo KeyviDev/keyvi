@@ -37,7 +37,7 @@
 
 namespace keyvi::dictionary::fsa::internal {
 
-constexpr size_t kCopyValueStorePayloadBufferSize = static_cast<size_t>(64) * 1024;
+constexpr size_t COPY_VALUE_STORE_PAYLOAD_BUFFER_SIZE = static_cast<size_t>(64) * 1024;
 
 /**
  * Copies the value store payload of a dictionary file to stream (used by append merges).
@@ -53,7 +53,7 @@ inline void CopyValueStorePayload(const std::string& filename, const ValueStoreP
   }
   in_stream.seekg(static_cast<std::streamoff>(properties.GetOffset()));
 
-  std::vector<char> buffer(kCopyValueStorePayloadBufferSize);
+  std::vector<char> buffer(COPY_VALUE_STORE_PAYLOAD_BUFFER_SIZE);
   size_t remaining = properties.GetSize();
   while (remaining > 0) {
     const size_t chunk_size = std::min(remaining, buffer.size());

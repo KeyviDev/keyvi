@@ -47,10 +47,10 @@ namespace compression {
 
 /** zlib format: deflate with a 2 byte header and an adler32 checksum (4 bytes) */
 struct ZlibFormat {
-  static constexpr int kWindowBits = MAX_WBITS;
-  static constexpr CompressionAlgorithm kAlgorithm = ZLIB_COMPRESSION;
-  static constexpr const char* kName = "zlib";
-  static constexpr uint64_t kFileVersionMin = KEYVI_FILE_VERSION_MIN;
+  static constexpr int WINDOW_BITS = MAX_WBITS;
+  static constexpr CompressionAlgorithm ALGORITHM = ZLIB_COMPRESSION;
+  static constexpr const char* NAME = "zlib";
+  static constexpr uint64_t FILE_VERSION_MIN = KEYVI_FILE_VERSION_MIN;
 };
 
 /**
@@ -59,10 +59,10 @@ struct ZlibFormat {
  * Not selectable via the "compression" parameter (compression_strategy(name)).
  */
 struct ZlibDeflateFormat {
-  static constexpr int kWindowBits = -MAX_WBITS;
-  static constexpr CompressionAlgorithm kAlgorithm = ZLIB_DEFLATE;
-  static constexpr const char* kName = "zlib_deflate";
-  static constexpr uint64_t kFileVersionMin = 4;
+  static constexpr int WINDOW_BITS = -MAX_WBITS;
+  static constexpr CompressionAlgorithm ALGORITHM = ZLIB_DEFLATE;
+  static constexpr const char* NAME = "zlib_deflate";
+  static constexpr uint64_t FILE_VERSION_MIN = 4;
 };
 
 /** A compression strategy that wraps zlib, Format selects the stream format (zlib or raw deflate). */
@@ -78,7 +78,7 @@ struct BasicZlibCompressionStrategy final : public CompressionStrategy {
     // see zlib.h level 9 means more speed for the price of memory
     const int mem_level = 9;
 
-    if (deflateInit2(&zstream_compress_, compression_level, Z_DEFLATED, Format::kWindowBits,
+    if (deflateInit2(&zstream_compress_, compression_level, Z_DEFLATED, Format::WINDOW_BITS,
                      mem_level,                      // GCOVR_EXCL_BR_LINE
                      Z_DEFAULT_STRATEGY) != Z_OK) {  // GCOVR_EXCL_BR_LINE
       throw std::bad_alloc();                        // GCOVR_EXCL_LINE
@@ -135,7 +135,7 @@ struct BasicZlibCompressionStrategy final : public CompressionStrategy {
     z_stream zs;  // z_stream is zlib's control structure
     memset(&zs, 0, sizeof(zs));
 
-    if (inflateInit2(&zs, Format::kWindowBits) != Z_OK) {                    // GCOVR_EXCL_BR_LINE
+    if (inflateInit2(&zs, Format::WINDOW_BITS) != Z_OK) {                    // GCOVR_EXCL_BR_LINE
       throw(std::runtime_error("inflateInit failed while decompressing."));  // GCOVR_EXCL_LINE
     }
 
@@ -172,11 +172,11 @@ struct BasicZlibCompressionStrategy final : public CompressionStrategy {
     return outstring;
   }
 
-  [[nodiscard]] CompressionAlgorithm GetCompressionAlgorithm() const override { return Format::kAlgorithm; }
+  [[nodiscard]] CompressionAlgorithm GetCompressionAlgorithm() const override { return Format::ALGORITHM; }
 
-  [[nodiscard]] std::string name() const override { return Format::kName; }
+  [[nodiscard]] std::string name() const override { return Format::NAME; }
 
-  [[nodiscard]] uint64_t GetFileVersionMin() const override { return Format::kFileVersionMin; }
+  [[nodiscard]] uint64_t GetFileVersionMin() const override { return Format::FILE_VERSION_MIN; }
 
  private:
   z_stream zstream_compress_{};

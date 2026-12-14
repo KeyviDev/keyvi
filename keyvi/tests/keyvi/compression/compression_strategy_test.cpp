@@ -193,13 +193,13 @@ BOOST_AUTO_TEST_CASE(ZstdDecompressWithPrefixLargeFrame) {
   // a frame larger than the buffer kept per thread, the buffer is released and allocated again
   std::string large;
   uint32_t state = 42;
-  for (size_t i = 0; i < 2 * ZstdCompressionStrategy::kMaxRetainedFrameBufferSize; ++i) {
+  for (size_t i = 0; i < 2 * ZstdCompressionStrategy::MAX_RETAINED_FRAME_BUFFER_SIZE; ++i) {
     state = (state * 1664525U) + 1013904223U;  // incompressible
     large.push_back(static_cast<char>(state >> 24U));
   }
   CompressionStrategy* const zstd_magicless = cached_compression_strategy_by_code(ZSTD_MAGICLESS);
   const std::string compressed_large = zstd_magicless->Compress(large);
-  BOOST_REQUIRE(compressed_large.size() > ZstdCompressionStrategy::kMaxRetainedFrameBufferSize);
+  BOOST_REQUIRE(compressed_large.size() > ZstdCompressionStrategy::MAX_RETAINED_FRAME_BUFFER_SIZE);
   const std::string compressed_small = zstd_magicless->Compress("small");
 
   for (int i = 0; i < 2; ++i) {

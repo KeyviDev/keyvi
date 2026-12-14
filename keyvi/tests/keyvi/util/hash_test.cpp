@@ -103,7 +103,7 @@ BOOST_AUTO_TEST_CASE(hash_bytes_short_values) {
 BOOST_AUTO_TEST_CASE(hash_bytes_zero_operand) {
   // a block that zeroes an operand of the multiplication must not erase the previous blocks
   std::string first(48, 'a');
-  const uint64_t secret = hash_constants::kSecret1;
+  const uint64_t secret = hash_constants::SECRET_1;
   std::memcpy(&first[16], &secret, sizeof(secret));
   std::string second = first;
   second[0] = 'b';

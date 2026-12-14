@@ -50,7 +50,7 @@ BOOST_AUTO_TEST_SUITE(ValueStoreAppendMergeTests)
 BOOST_AUTO_TEST_CASE(CopyPayload) {
   // all byte values (incl. \0, \r, \n), longer than the copy buffer
   std::string payload;
-  for (size_t i = 0; i < (3 * kCopyValueStorePayloadBufferSize) + 42; ++i) {
+  for (size_t i = 0; i < (3 * COPY_VALUE_STORE_PAYLOAD_BUFFER_SIZE) + 42; ++i) {
     payload.push_back(static_cast<char>(i % 256));
   }
   const std::string filename = WriteTempFile("header" + payload + "trailer");

@@ -32,14 +32,14 @@
 namespace keyvi::compression {
 
 #ifndef ZSTD_DEFAULT_CLEVEL
-constexpr int kZstdDefaultCompressionLevel = 3;
+constexpr int DEFAULT_ZSTD_COMPRESSION_LEVEL = 3;
 #else
-constexpr int kZstdDefaultCompressionLevel = ZSTD_DEFAULT_CLEVEL;
+constexpr int DEFAULT_ZSTD_COMPRESSION_LEVEL = ZSTD_DEFAULT_CLEVEL;
 #endif
 
 struct ZstdDictCompressionStrategy final : public CompressionStrategy {
   ZstdDictCompressionStrategy(const char* dict_data, size_t dict_size,
-                              int compression_level = kZstdDefaultCompressionLevel)
+                              int compression_level = DEFAULT_ZSTD_COMPRESSION_LEVEL)
       : cctx_(ZSTD_createCCtx()),
         cdict_(ZSTD_createCDict(dict_data, dict_size, compression_level)),
         ddict_(ZSTD_createDDict(dict_data, dict_size)) {
