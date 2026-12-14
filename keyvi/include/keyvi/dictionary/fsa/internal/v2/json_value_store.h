@@ -676,7 +676,8 @@ class JsonValueStoreReader final : public IValueStoreReader {
   // all values use the same compression, stored in the value store properties
   compression::CompressionAlgorithm compression_algorithm_;
   compression::decompress_func_t decompressor_ = nullptr;
-  // the decompressor for zstd_dict, holds the compression dictionary
+  // the decompressor for zstd_dict, references the compression dictionary in the memory mapped strings_region_,
+  // declared after strings_region_: destructed before the region is unmapped
   std::unique_ptr<compression::CompressionStrategy> dictionary_decompressor_;
   // bytes left out at the start of every value (the zstd magic number), see compression::frame_prefix_by_code
   std::string compression_prefix_;

@@ -88,9 +88,8 @@ BOOST_AUTO_TEST_CASE(DecompressionOnly) {
   const std::string input = "the quick brown fox jumps over the lazy dog 42";
   const std::string compressed = strategy.CompressWithCode(input);
 
-  // does not keep a copy of the dictionary
+  // references the dictionary
   ZstdDictCompressionStrategy decompressor(dict.data(), dict.size());
-  dict.assign(dict.size(), '\0');
   BOOST_CHECK_EQUAL(input, decompressor.DecompressWithCode(compressed.data(), compressed.size()));
   BOOST_CHECK_THROW(decompressor.CompressWithCode(input), std::logic_error);
 }
