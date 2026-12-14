@@ -42,6 +42,7 @@
 #include <utility>
 #include <vector>
 
+#include <boost/algorithm/hex.hpp>
 #include <boost/test/unit_test.hpp>
 
 #include "keyvi/compression/compression_selector.h"
@@ -55,22 +56,24 @@
 #include "keyvi/testing/value_store_file.h"
 #include "keyvi/util/configuration.h"
 #include "keyvi/util/json_value.h"
+#include "rapidjson/document.h"
 
 namespace keyvi::dictionary::fsa::internal::v2 {
 
 namespace {
 
-std::string CompressionPrefix(const ValueStoreProperties& properties) {
-  return SpecializedValueStoreProperties::FromValueStoreProperties(properties).compression_prefix;
-}
-
-size_t CompressionDictionarySize(const ValueStoreProperties& properties) {
-  return SpecializedValueStoreProperties::FromValueStoreProperties(properties).compression_dictionary_size;
+/** The compression prefix (raw bytes) stored in the specialized value store properties, empty if none */
+std::string StoredCompressionPrefix(const ValueStoreProperties& properties) {
+  rapidjson::Document specialized_properties;
+  specialized_properties.Parse(properties.GetSpecializedValueStoreProperties());
+  const auto prefix = specialized_properties.FindMember(COMPRESSION_PREFIX_PROPERTY);
+  return prefix == specialized_properties.MemberEnd() ? ""
+                                                      : boost::algorithm::unhex(std::string(prefix->value.GetString()));
 }
 
 using ValueStoreFile = testing::ValueStoreFile<JsonValueStoreReader>;
 
-constexpr std::string_view kZstdMagic("\x28\xb5\x2f\xfd", 4);
+constexpr std::string_view ZSTD_MAGIC("\x28\xb5\x2f\xfd", 4);
 
 /** a JSON_V2 dictionary with the given compression */
 testing::TempDictionary CompileV2(const std::string& compression, std::vector<std::pair<std::string, std::string>> data,
@@ -139,7 +142,7 @@ std::string WriteZstdValueStoreWithPrefix(const std::vector<std::string>& json_v
   const std::string filename = testing::UniqueValueStorePath();
   std::ofstream out_stream(filename, std::ios::binary);
   const ValueStoreProperties properties(0, payload.size(), json_values.size(), json_values.size(), compression,
-                                        SpecializedValueStoreProperties{.compression_prefix = *prefix}.ToJson());
+                                        R"({"compression_prefix":")" + boost::algorithm::hex_lower(*prefix) + R"("})");
   properties.WriteAsJsonV2(out_stream);
   out_stream << payload;
   return filename;
@@ -178,8 +181,8 @@ BOOST_AUTO_TEST_CASE(single_compressor_for_all_values) {
     // stored with the user facing name
     BOOST_CHECK_EQUAL(name, file.GetProperties().GetCompression());
     // zstd stores the magic number once as prefix instead of per value
-    BOOST_CHECK_EQUAL(std::string(name == "zstd" ? kZstdMagic : std::string_view()),
-                      CompressionPrefix(file.GetProperties()));
+    BOOST_CHECK_EQUAL(std::string(name == "zstd" ? ZSTD_MAGIC : std::string_view()),
+                      StoredCompressionPrefix(file.GetProperties()));
 
     const auto raw_code = code == compression::CompressionAlgorithm::ZSTD_MAGICLESS
                               ? compression::CompressionAlgorithm::ZSTD_COMPRESSION
@@ -292,7 +295,7 @@ BOOST_AUTO_TEST_CASE(merge_requires_same_compression) {
 
       const DictionaryProperties properties = DictionaryProperties::FromFile(merged);
       BOOST_CHECK_EQUAL("zstd", properties.GetValueStoreProperties().GetCompression());
-      BOOST_CHECK_EQUAL(std::string(kZstdMagic), CompressionPrefix(properties.GetValueStoreProperties()));
+      BOOST_CHECK_EQUAL(std::string(ZSTD_MAGIC), StoredCompressionPrefix(properties.GetValueStoreProperties()));
 
       const Dictionary d(merged);
       BOOST_CHECK_EQUAL(R"({"a":1})", d["abc"]->GetValueAsString());
@@ -352,7 +355,7 @@ BOOST_AUTO_TEST_CASE(merge_error_names_the_compression) {
     out << content;
   }
   BOOST_CHECK_EQUAL(std::string("\x28\xb5\x2f\xfe", 4),
-                    CompressionPrefix(DictionaryProperties::FromFile(other_prefix).GetValueStoreProperties()));
+                    StoredCompressionPrefix(DictionaryProperties::FromFile(other_prefix).GetValueStoreProperties()));
 
   auto merge_error = [](const std::string& a, const std::string& b) -> std::string {
     try {
@@ -387,7 +390,7 @@ BOOST_AUTO_TEST_CASE(zstd_prefix) {
     std::string prefix;
     ValueStoreFile file(WriteZstdValueStoreWithPrefix(json_values, 4, "zstd", &offsets, &prefix));
     BOOST_CHECK_EQUAL(compression::ZstdMagiclessCompressionStrategy::FramePrefix(), prefix);
-    BOOST_CHECK_EQUAL(prefix, CompressionPrefix(file.GetProperties()));
+    BOOST_CHECK_EQUAL(prefix, StoredCompressionPrefix(file.GetProperties()));
     const auto reader = file.OpenReader();
 
     for (size_t i = 0; i < json_values.size(); ++i) {
@@ -434,13 +437,14 @@ BOOST_AUTO_TEST_CASE(zstd_prefix) {
       in_stream.close();
 
       std::ofstream out_stream(filename, std::ios::binary | std::ios::trunc);
-      const ValueStoreProperties without_prefix(0, payload.size(), json_values.size(), json_values.size(), "zstd");
+      const ValueStoreProperties without_prefix(0, payload.size(), json_values.size(), json_values.size(), "zstd",
+                                                "{}");
       without_prefix.WriteAsJsonV2(out_stream);
       out_stream << payload;
     }
 
     ValueStoreFile file(filename);
-    BOOST_CHECK(CompressionPrefix(file.GetProperties()).empty());
+    BOOST_CHECK(StoredCompressionPrefix(file.GetProperties()).empty());
     BOOST_CHECK_THROW(file.OpenReader(), std::invalid_argument);
   }
 
@@ -454,21 +458,13 @@ BOOST_AUTO_TEST_CASE(zstd_prefix) {
 }
 
 BOOST_AUTO_TEST_CASE(compression_names) {
-  // the user facing names are the names of the format
-  BOOST_CHECK_EQUAL(compression::CompressionAlgorithm::ZLIB_DEFLATE, CompressionAlgorithmFromName("zlib"));
-  BOOST_CHECK_EQUAL(compression::CompressionAlgorithm::ZSTD_MAGICLESS, CompressionAlgorithmFromName("zstd"));
-  BOOST_CHECK_EQUAL(compression::CompressionAlgorithm::SNAPPY_COMPRESSION, CompressionAlgorithmFromName("snappy"));
-  BOOST_CHECK_EQUAL(compression::CompressionAlgorithm::NO_COMPRESSION, CompressionAlgorithmFromName("raw"));
-  BOOST_CHECK_EQUAL(compression::CompressionAlgorithm::NO_COMPRESSION, CompressionAlgorithmFromName(""));
+  // the user facing names are the names of the format, zlib and zstd are stored without framing
+  BOOST_CHECK_EQUAL(compression::CompressionAlgorithm::ZLIB_DEFLATE,
+                    compression::compression_algorithm_by_name("zlib", true));
+  BOOST_CHECK_EQUAL(compression::CompressionAlgorithm::ZSTD_MAGICLESS,
+                    compression::compression_algorithm_by_name("zstd", true));
 
-  // internal names are not part of the format
-  BOOST_CHECK_THROW(CompressionAlgorithmFromName("zlib_deflate"), std::invalid_argument);
-  BOOST_CHECK_THROW(CompressionAlgorithmFromName("zstd_magicless"), std::invalid_argument);
-  BOOST_CHECK_THROW(CompressionAlgorithmFromName("lz4"), std::invalid_argument);
-  BOOST_CHECK_EQUAL(compression::CompressionAlgorithm::ZSTD_DICT_COMPRESSION,
-                    CompressionAlgorithmFromName("zstd_dict"));
-
-  // a value store with an internal name is rejected
+  // there are no names for the frameless formats, a value store using one is rejected
   for (const std::string& name : {std::string("zlib_deflate"), std::string("zstd_magicless")}) {
     std::vector<uint64_t> offsets;
     std::string prefix;
@@ -528,9 +524,9 @@ BOOST_AUTO_TEST_CASE(zstd_dict) {
 
   const ValueStoreProperties& properties = file.GetProperties();
   BOOST_CHECK_EQUAL("zstd_dict", properties.GetCompression());
-  BOOST_CHECK_EQUAL(std::string(kZstdMagic), CompressionPrefix(properties));
+  BOOST_CHECK_EQUAL(std::string(ZSTD_MAGIC), StoredCompressionPrefix(properties));
   // the dictionary is stored as part of the value store, at the end of the payload after the values
-  BOOST_CHECK_EQUAL(dictionary.size(), CompressionDictionarySize(properties));
+  BOOST_CHECK_EQUAL(dictionary.size(), CheckSpecializedProperties(properties));
   BOOST_CHECK_EQUAL(0, values[0].first);
   {
     std::ifstream in(file.GetFileName(), std::ios::binary);
@@ -541,7 +537,7 @@ BOOST_AUTO_TEST_CASE(zstd_dict) {
   }
   BOOST_CHECK_EQUAL(dictionary, ReadCompressionDictionary(file.GetFileName(), properties));
   // the values are smaller than with zstd
-  BOOST_CHECK_LT(properties.GetSize() - CompressionDictionarySize(properties), zstd_file.GetProperties().GetSize());
+  BOOST_CHECK_LT(properties.GetSize() - CheckSpecializedProperties(properties), zstd_file.GetProperties().GetSize());
 
   const auto reader = file.OpenReader();
   for (const auto& [offset, json] : values) {
@@ -577,7 +573,7 @@ BOOST_AUTO_TEST_CASE(zstd_dict_parameter) {
   const uint64_t v = json_value_store.AddValue(ProductJson(1), &no_minimization);
   ValueStoreFile file = ValueStoreFile::Write(&json_value_store);
   BOOST_CHECK_EQUAL("zstd", file.GetProperties().GetCompression());
-  BOOST_CHECK_EQUAL(0, CompressionDictionarySize(file.GetProperties()));
+  BOOST_CHECK_EQUAL(0, CheckSpecializedProperties(file.GetProperties()));
   BOOST_CHECK_EQUAL(ProductJson(1), file.OpenReader()->GetValueAsString(v));
 }
 
@@ -602,7 +598,7 @@ BOOST_AUTO_TEST_CASE(zstd_dict_merge) {
       const ValueStoreProperties properties = DictionaryProperties::FromFile(merged).GetValueStoreProperties();
       BOOST_CHECK_EQUAL("zstd_dict", properties.GetCompression());
       // the dictionary is stored once
-      BOOST_CHECK_EQUAL(dictionary.size(), CompressionDictionarySize(properties));
+      BOOST_CHECK_EQUAL(dictionary.size(), CheckSpecializedProperties(properties));
       if (!params.contains("merge_mode")) {
         // abd is overwritten, ProductJson(1) is deduplicated
         BOOST_CHECK_EQUAL(3, properties.GetNumberOfUniqueValues());
@@ -630,43 +626,30 @@ BOOST_AUTO_TEST_CASE(zstd_dict_merge) {
 }
 
 BOOST_AUTO_TEST_CASE(specialized_value_store_properties) {
-  // all byte values, including 0 and > 0x7f
-  std::string all_bytes;
-  for (int i = 0; i < 256; ++i) {
-    all_bytes.push_back(static_cast<char>(i));
-  }
+  const std::string zstd_prefix = R"("compression_prefix":"28b52ffd")";
+  BOOST_CHECK_EQUAL(0, CheckSpecializedProperties(ValueStoreProperties(0, 10, 2, 1, "raw", "{}")));
+  BOOST_CHECK_EQUAL(0, CheckSpecializedProperties(ValueStoreProperties(0, 10, 2, 1, "zstd", "{" + zstd_prefix + "}")));
+  BOOST_CHECK_EQUAL(10, CheckSpecializedProperties(ValueStoreProperties(
+                            0, 10, 2, 1, "zstd_dict", "{" + zstd_prefix + R"(,"compression_dictionary_size":"10"})")));
 
-  for (const std::string& compression_prefix : {std::string(), std::string(kZstdMagic), all_bytes}) {
-    for (const size_t compression_dictionary_size : {0, 1, 10}) {
-      const SpecializedValueStoreProperties specialized_properties{
-          .compression_prefix = compression_prefix, .compression_dictionary_size = compression_dictionary_size};
-      const std::string json = specialized_properties.ToJson();
-      BOOST_CHECK_EQUAL(compression_prefix.empty() && compression_dictionary_size == 0, json.empty());
-
-      std::stringstream stream;
-      ValueStoreProperties(0, 10, 2, 1, "zstd", json).WriteAsJsonV2(stream);
-      stream << std::string(10, 'x');  // the payload
-      stream.seekg(0);
-
-      const ValueStoreProperties read_properties = ValueStoreProperties::FromJson(stream);
-      BOOST_CHECK_EQUAL(compression_prefix, CompressionPrefix(read_properties));
-      BOOST_CHECK_EQUAL(compression_dictionary_size, CompressionDictionarySize(read_properties));
-    }
-  }
-
-  BOOST_CHECK_EQUAL(
-      R"({"compression_prefix":"28b52ffd","compression_dictionary_size":"10"})",
-      (SpecializedValueStoreProperties{.compression_prefix = std::string(kZstdMagic), .compression_dictionary_size = 10}
-           .ToJson()));
-
-  // the file is corrupt: invalid json, invalid hex or not a string, dictionary larger than the value store
-  for (const std::string& invalid :
-       {std::string("{"), std::string("[]"), std::string(R"("abc")"), std::string(R"({"compression_prefix":"abc"})"),
-        std::string(R"({"compression_prefix":"zz"})"), std::string(R"({"compression_prefix":1234})"),
-        std::string(R"({"compression_prefix":null})"), std::string(R"({"compression_dictionary_size":"11"})")}) {
-    BOOST_CHECK_THROW(
-        SpecializedValueStoreProperties::FromValueStoreProperties(ValueStoreProperties(0, 10, 2, 1, "zstd", invalid)),
-        std::invalid_argument);
+  // the file is corrupt or uses an unsupported format
+  for (const auto& [compression, invalid] : std::vector<std::pair<std::string, std::string>>{
+           // missing or invalid json
+           {"raw", ""},
+           {"raw", "{"},
+           {"raw", "[]"},
+           {"raw", R"("abc")"},
+           // the prefix is given by the compression
+           {"zstd", "{}"},
+           {"zstd", R"({"compression_prefix":"28b52ffe"})"},
+           {"zstd", R"({"compression_prefix":1234})"},
+           {"zlib", "{" + zstd_prefix + "}"},
+           // a dictionary only for zstd_dict, not larger than the value store
+           {"zstd_dict", "{" + zstd_prefix + "}"},
+           {"zstd_dict", "{" + zstd_prefix + R"(,"compression_dictionary_size":"11"})"},
+           {"raw", R"({"compression_dictionary_size":"1"})"}}) {
+    BOOST_CHECK_THROW(CheckSpecializedProperties(ValueStoreProperties(0, 10, 2, 1, compression, invalid)),
+                      std::invalid_argument);
   }
 }
 

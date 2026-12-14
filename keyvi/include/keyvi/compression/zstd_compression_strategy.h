@@ -162,8 +162,8 @@ struct ZstdCompressionStrategy final : public CompressionStrategy {
 /**
  * zstd without the 4 byte magic number at the start of every frame.
  *
- * Not selectable via the "compression" parameter (compression_strategy(name)). To decompress with a standard zstd
- * decoder, prepend the magic number (0x28 0xb5 0x2f 0xfd).
+ * Has no name of its own: selected by compression_strategy("zstd", true) for values stored without framing. To
+ * decompress with a standard zstd decoder, prepend the magic number (0x28 0xb5 0x2f 0xfd).
  */
 struct ZstdMagiclessCompressionStrategy final : public CompressionStrategy {
   explicit ZstdMagiclessCompressionStrategy(int compression_level = ZSTD_DEFAULT_CLEVEL)
@@ -188,7 +188,7 @@ struct ZstdMagiclessCompressionStrategy final : public CompressionStrategy {
 
   [[nodiscard]] CompressionAlgorithm GetCompressionAlgorithm() const override { return ZSTD_MAGICLESS; }
 
-  [[nodiscard]] std::string name() const override { return "zstd_magicless"; }
+  [[nodiscard]] std::string name() const override { return "zstd"; }
 
   [[nodiscard]] uint64_t GetFileVersionMin() const override { return 4; }
 

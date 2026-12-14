@@ -56,12 +56,12 @@ struct ZlibFormat {
 /**
  * raw deflate format: no header and no checksum, saves 6 bytes compared to zlib.
  *
- * Not selectable via the "compression" parameter (compression_strategy(name)).
+ * Has no name of its own: selected by compression_strategy("zlib", true) for values stored without framing.
  */
 struct ZlibDeflateFormat {
   static constexpr int WINDOW_BITS = -MAX_WBITS;
   static constexpr CompressionAlgorithm ALGORITHM = ZLIB_DEFLATE;
-  static constexpr const char* NAME = "zlib_deflate";
+  static constexpr const char* NAME = "zlib";
   static constexpr uint64_t FILE_VERSION_MIN = 4;
 };
 
