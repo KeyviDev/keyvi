@@ -2,7 +2,7 @@ name: Python cibuildwheel
 
 on:
   push:
-    branches: [ master, release-* ]
+    branches: [ master, dev, release-* ]
     paths-ignore:
       - '.github/dependabot.yml'
       - '.github/workflows/pre-commit*.yml'
@@ -169,7 +169,7 @@ jobs:
   upload_all:
     needs: [build_wheels, build_sdist, build_pybind]
     runs-on: ubuntu-latest
-    if: github.event_name == 'release'
+    if: github.event_name == 'release' && github.event.release.prerelease == true
     environment:
       name: pypi
       url: https://pypi.org/p/keyvi
