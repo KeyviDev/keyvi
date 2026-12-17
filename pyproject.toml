@@ -5,7 +5,7 @@ build-backend = "scikit_build_core.build"
 [project]
 name = "keyvi"
 # 0.9.11 corresponds to 0.7.11 (Cython), using 0.9.x for the pybind11 beta series
-version = "0.9.11b1.dev0"
+version = "0.9.12b1.dev0"
 description = "Python package for keyvi"
 readme = "python/description.md"
 license = "Apache-2.0"
