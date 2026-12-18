@@ -25,7 +25,6 @@
 #include <utility>
 #include <vector>
 
-#include <boost/filesystem.hpp>
 #include <boost/test/unit_test.hpp>
 
 #include "keyvi/dictionary/dictionary.h"
@@ -38,6 +37,7 @@
 #include "keyvi/dictionary/fsa/internal/value_store_types.h"
 #include "keyvi/dictionary/secondary_key_dictionary.h"
 #include "keyvi/testing/temp_dictionary.h"
+#include "keyvi/testing/temp_path.h"
 #include "keyvi/util/configuration.h"
 
 namespace keyvi::dictionary {
@@ -46,13 +46,6 @@ using fsa::internal::DEFAULT_JSON_FORMAT;
 using fsa::internal::value_store_t;
 
 namespace {
-
-/** a path in the temp directory that does not exist */
-std::string UniquePath() {
-  return (boost::filesystem::temp_directory_path() /
-          boost::filesystem::unique_path("json-dictionary-compiler-test-%%%%-%%%%-%%%%"))
-      .string();
-}
 
 testing::TempDictionary Compile(const keyvi::util::parameters_t& params,
                                 std::vector<std::pair<std::string, std::string>> data) {
@@ -114,7 +107,7 @@ void CheckIndexCompiler(const value_store_t expected_type) {
   compiler.Add("a", "3");
   compiler.Delete("b");
   compiler.Compile();
-  const std::string filename = UniquePath();
+  const std::string filename = testing::UniqueTempPath();
   compiler.WriteToFile(filename);
 
   BOOST_CHECK(ValueStoreType(filename) == expected_type);
@@ -142,7 +135,7 @@ BOOST_AUTO_TEST_CASE(SecondaryKeyCompilerFormat) {
     compiler.Add("key", {{"user_id", "2"}}, R"({"a":3})");
     compiler.SetManifest("manifest");
     compiler.Compile();
-    const std::string filename = UniquePath();
+    const std::string filename = testing::UniqueTempPath();
     compiler.WriteToFile(filename);
 
     BOOST_CHECK(ValueStoreType(filename) == expected_type);
@@ -170,7 +163,7 @@ BOOST_AUTO_TEST_CASE(MergerFormatFromInputs) {
     merger.Add(input_1.GetFileName());
     BOOST_CHECK(merger.GetValueStoreType() == expected_type);
     merger.Add(input_2.GetFileName());
-    const std::string merged = UniquePath();
+    const std::string merged = testing::UniqueTempPath();
     merger.Merge(merged);
 
     BOOST_CHECK(ValueStoreType(merged) == expected_type);
@@ -218,7 +211,7 @@ BOOST_AUTO_TEST_CASE(MergerFailedAddDoesNotSetFormat) {
   const size_t position = data.find(R"("zstd")");
   BOOST_REQUIRE(position != std::string::npos);
   data.replace(position, 6, R"("zstx")");
-  const std::string broken = UniquePath();
+  const std::string broken = testing::UniqueTempPath();
   {
     std::ofstream out(broken, std::ios::binary);
     out << data;
@@ -231,7 +224,7 @@ BOOST_AUTO_TEST_CASE(MergerFailedAddDoesNotSetFormat) {
   // the format is determined by the first input that was added successfully
   merger.Add(json.GetFileName());
   BOOST_CHECK(merger.GetValueStoreType() == value_store_t::JSON);
-  const std::string merged = UniquePath();
+  const std::string merged = testing::UniqueTempPath();
   merger.Merge(merged);
   BOOST_CHECK(ValueStoreType(merged) == value_store_t::JSON);
   std::filesystem::remove(broken);
@@ -240,10 +233,10 @@ BOOST_AUTO_TEST_CASE(MergerFailedAddDoesNotSetFormat) {
 
 BOOST_AUTO_TEST_CASE(MergerNoInputs) {
   JsonDictionaryMerger merger;
-  BOOST_CHECK_THROW(merger.WriteToFile(UniquePath()), merger_exception);
+  BOOST_CHECK_THROW(merger.WriteToFile(testing::UniqueTempPath()), merger_exception);
   BOOST_CHECK_EQUAL(0, merger.GetStats().number_of_keys_);
 
-  const std::string merged = UniquePath();
+  const std::string merged = testing::UniqueTempPath();
   merger.Merge(merged);
   BOOST_CHECK(merger.GetValueStoreType() == DEFAULT_JSON_FORMAT);
   BOOST_CHECK_EQUAL(0, DictionaryProperties::FromFile(merged).GetNumberOfKeys());

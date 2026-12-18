@@ -32,36 +32,28 @@ BOOST_AUTO_TEST_SUITE(ZstdDictCompressionStrategyTests)
 
 namespace {
 
-std::string TrainDictionary(const std::vector<std::string>& samples, size_t dict_capacity = 4096) {
-  std::vector<char> combined;
+/** a zstd dictionary trained on "the quick brown fox jumps over the lazy dog <i>" */
+std::string TrainDictionary() {
+  std::string samples;
   std::vector<size_t> sample_sizes;
-  for (const auto& s : samples) {
-    combined.insert(combined.end(), s.begin(), s.end());
-    sample_sizes.push_back(s.size());
+  for (int i = 0; i < 200; ++i) {
+    const std::string sample = "the quick brown fox jumps over the lazy dog " + std::to_string(i);
+    samples.append(sample);
+    sample_sizes.push_back(sample.size());
   }
 
-  std::string dict_buffer(dict_capacity, '\0');
-  const size_t dict_size = ZDICT_trainFromBuffer(dict_buffer.data(), dict_buffer.size(), combined.data(),
-                                                 sample_sizes.data(), static_cast<unsigned>(samples.size()));
-  if (ZSTD_isError(dict_size) != 0U) {
-    dict_buffer.clear();
-    return dict_buffer;
-  }
-  dict_buffer.resize(dict_size);
-  return dict_buffer;
+  std::string dictionary(4096, '\0');
+  const size_t size = ZDICT_trainFromBuffer(dictionary.data(), dictionary.size(), samples.data(), sample_sizes.data(),
+                                            static_cast<unsigned>(sample_sizes.size()));
+  BOOST_REQUIRE(ZSTD_isError(size) == 0U);
+  dictionary.resize(size);
+  return dictionary;
 }
 
 }  // namespace
 
 BOOST_AUTO_TEST_CASE(CompressAndDecompress) {
-  std::vector<std::string> samples;
-  samples.reserve(200);
-  for (int i = 0; i < 200; ++i) {
-    samples.push_back("the quick brown fox jumps over the lazy dog " + std::to_string(i));
-  }
-
-  auto dict = TrainDictionary(samples);
-  BOOST_REQUIRE(!dict.empty());
+  const std::string dict = TrainDictionary();
 
   ZstdDictCompressionStrategy strategy(dict);
 
@@ -75,14 +67,7 @@ BOOST_AUTO_TEST_CASE(CompressAndDecompress) {
 }
 
 BOOST_AUTO_TEST_CASE(DecompressionOnly) {
-  std::vector<std::string> samples;
-  samples.reserve(200);
-  for (int i = 0; i < 200; ++i) {
-    samples.push_back("the quick brown fox jumps over the lazy dog " + std::to_string(i));
-  }
-
-  auto dict = TrainDictionary(samples);
-  BOOST_REQUIRE(!dict.empty());
+  const std::string dict = TrainDictionary();
 
   ZstdDictCompressionStrategy strategy(dict);
   const std::string input = "the quick brown fox jumps over the lazy dog 42";
@@ -95,14 +80,7 @@ BOOST_AUTO_TEST_CASE(DecompressionOnly) {
 }
 
 BOOST_AUTO_TEST_CASE(CompressedSmallerThanPlainZstd) {
-  std::vector<std::string> samples;
-  samples.reserve(200);
-  for (int i = 0; i < 200; ++i) {
-    samples.push_back("the quick brown fox jumps over the lazy dog " + std::to_string(i));
-  }
-
-  auto dict = TrainDictionary(samples);
-  BOOST_REQUIRE(!dict.empty());
+  const std::string dict = TrainDictionary();
 
   ZstdDictCompressionStrategy dict_strategy(dict);
 
@@ -120,14 +98,7 @@ BOOST_AUTO_TEST_CASE(CompressedSmallerThanPlainZstd) {
 }
 
 BOOST_AUTO_TEST_CASE(EmptyInput) {
-  std::vector<std::string> samples;
-  samples.reserve(200);
-  for (int i = 0; i < 200; ++i) {
-    samples.push_back("sample data " + std::to_string(i));
-  }
-
-  auto dict = TrainDictionary(samples);
-  BOOST_REQUIRE(!dict.empty());
+  const std::string dict = TrainDictionary();
 
   ZstdDictCompressionStrategy strategy(dict);
 
@@ -138,14 +109,7 @@ BOOST_AUTO_TEST_CASE(EmptyInput) {
 }
 
 BOOST_AUTO_TEST_CASE(Name) {
-  std::vector<std::string> samples;
-  samples.reserve(200);
-  for (int i = 0; i < 200; ++i) {
-    samples.push_back("sample " + std::to_string(i));
-  }
-
-  auto dict = TrainDictionary(samples);
-  BOOST_REQUIRE(!dict.empty());
+  const std::string dict = TrainDictionary();
 
   const ZstdDictCompressionStrategy strategy(dict);
   BOOST_CHECK_EQUAL("zstd_dict", strategy.name());
@@ -153,14 +117,7 @@ BOOST_AUTO_TEST_CASE(Name) {
 }
 
 BOOST_AUTO_TEST_CASE(CompressWithAndWithoutCode) {
-  std::vector<std::string> samples;
-  samples.reserve(200);
-  for (int i = 0; i < 200; ++i) {
-    samples.push_back("the quick brown fox jumps over the lazy dog " + std::to_string(i));
-  }
-
-  auto dict = TrainDictionary(samples);
-  BOOST_REQUIRE(!dict.empty());
+  const std::string dict = TrainDictionary();
 
   ZstdDictCompressionStrategy strategy(dict);
 
@@ -174,14 +131,7 @@ BOOST_AUTO_TEST_CASE(CompressWithAndWithoutCode) {
 }
 
 BOOST_AUTO_TEST_CASE(DecompressInvalidInput) {
-  std::vector<std::string> samples;
-  samples.reserve(200);
-  for (int i = 0; i < 200; ++i) {
-    samples.push_back("the quick brown fox jumps over the lazy dog " + std::to_string(i));
-  }
-
-  auto dict = TrainDictionary(samples);
-  BOOST_REQUIRE(!dict.empty());
+  const std::string dict = TrainDictionary();
 
   ZstdDictCompressionStrategy strategy(dict);
 
