@@ -114,11 +114,11 @@ BOOST_AUTO_TEST_CASE(MergeMixedFormatsFails) {
   const std::string& json = json_dictionary.GetFileName();
   const std::string& json2 = json2_dictionary.GetFileName();
 
-  // the error names the format of every input
-  const std::vector<std::string> expected = {"same format", json + ": JSON value_store_version 1",
-                                             json2 + ": JSON value_store_version 2"};
-  CheckKeyviMergerFails({"-i", json, "-i", json2, "-o", testing::UniqueTempPath()}, expected);
-  CheckKeyviMergerFails({"-i", json2, "-i", json, "-o", testing::UniqueTempPath()}, expected);
+  // the error names the input with another format, its format and the expected format
+  CheckKeyviMergerFails({"-i", json, "-i", json2, "-o", testing::UniqueTempPath()},
+                        {"same format", json2 + ": value_store_version 2, expected value_store_version 1"});
+  CheckKeyviMergerFails({"-i", json2, "-i", json, "-o", testing::UniqueTempPath()},
+                        {"same format", json + ": value_store_version 1, expected value_store_version 2"});
 }
 
 BOOST_AUTO_TEST_CASE(MergeOtherTypesFails) {
