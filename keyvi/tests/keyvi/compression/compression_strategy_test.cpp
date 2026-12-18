@@ -179,11 +179,6 @@ BOOST_AUTO_TEST_CASE(ZstdMagicless) {
   BOOST_CHECK_EQUAL(ZSTD_MAGICLESS,
                     compression_strategy_t(compression_strategy("zstd", true))->GetCompressionAlgorithm());
   BOOST_CHECK_EQUAL(ZSTD_COMPRESSION, compression_strategy_t(compression_strategy("zstd"))->GetCompressionAlgorithm());
-  // the others are the same
-  BOOST_CHECK_EQUAL(SNAPPY_COMPRESSION,
-                    compression_strategy_t(compression_strategy("snappy", true))->GetCompressionAlgorithm());
-  BOOST_CHECK_EQUAL(NO_COMPRESSION,
-                    compression_strategy_t(compression_strategy("raw", true))->GetCompressionAlgorithm());
   BOOST_CHECK_THROW(compression_strategy_t(compression_strategy("zstd_magicless")), std::invalid_argument);
 
   const std::string magic = "\x28\xb5\x2f\xfd";

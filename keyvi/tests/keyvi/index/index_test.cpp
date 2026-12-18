@@ -47,6 +47,7 @@
 #include "keyvi/index/index.h"
 #include "keyvi/index/internal/segment.h"
 #include "keyvi/testing/index_mock.h"
+#include "keyvi/testing/temp_path.h"
 
 inline std::string get_keyvimerger_bin() {
   boost::filesystem::path path{std::getenv("KEYVI_UNITTEST_BASEPATH")};
@@ -490,11 +491,6 @@ std::string TocVersion(const value_store_t type) {
   return R"("value_store_version":")" + dictionary::fsa::internal::JsonFormatVersion(type) + R"(")";
 }
 
-boost::filesystem::path TempIndexPath() {
-  return boost::filesystem::temp_directory_path() /
-         boost::filesystem::unique_path("index-test-temp-index-%%%%-%%%%-%%%%-%%%%");
-}
-
 std::map<std::string, std::string> CreateIndex(const boost::filesystem::path& path,
                                                const keyvi::util::parameters_t& params) {
   std::map<std::string, std::string> expected;
@@ -512,7 +508,7 @@ std::map<std::string, std::string> CreateIndex(const boost::filesystem::path& pa
 
 /** segments and toc have the format of the index compiler, also after merging */
 void value_store_version_merge_test(const keyvi::util::parameters_t& params) {
-  const auto path = TempIndexPath();
+  const boost::filesystem::path path = testing::UniqueTempPath();
   const auto expected = CreateIndex(path, params);
   {
     Index index(path.string(), params);
@@ -540,7 +536,7 @@ BOOST_AUTO_TEST_CASE(value_store_version_external_merge) {
 BOOST_AUTO_TEST_CASE(value_store_version_without_version) {
   // an index created before JSON_V2 was available (no value store version in the toc) is a JSON index
   const auto params = ValueStoreVersionParams();
-  const auto path = TempIndexPath();
+  const boost::filesystem::path path = testing::UniqueTempPath();
   const auto expected = CreateIndex(path, params);
   std::string content = ReadToc(path);
   const std::string version = TocVersion(SEGMENT_TYPE) + ",";
@@ -571,7 +567,7 @@ BOOST_AUTO_TEST_CASE(value_store_version_unsupported) {
   };
   for (const auto& [toc_version, error] : tocs_and_errors) {
     BOOST_TEST_CONTEXT("value_store_version: " << toc_version) {
-      const auto path = TempIndexPath();
+      const boost::filesystem::path path = testing::UniqueTempPath();
       boost::filesystem::create_directory(path);
       WriteToc(path, R"({"value_store_version":)" + toc_version + R"(,"files":[]})");
       BOOST_CHECK_EXCEPTION(
