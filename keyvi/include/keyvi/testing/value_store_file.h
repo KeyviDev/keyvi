@@ -39,6 +39,7 @@
 #include "keyvi/dictionary/fsa/internal/constants.h"
 #include "keyvi/dictionary/fsa/internal/value_store_properties.h"
 #include "keyvi/dictionary/loading_strategy.h"
+#include "keyvi/testing/temp_path.h"
 #include "keyvi/util/configuration.h"
 
 namespace keyvi::testing {
@@ -51,13 +52,6 @@ inline keyvi::util::parameters_t ValueStoreParams(const keyvi::util::parameters_
     params[key] = value;
   }
   return params;
-}
-
-/** a path in the temp directory that does not exist */
-inline std::string UniqueValueStorePath() {
-  return (std::filesystem::temp_directory_path() /
-          boost::filesystem::unique_path("value-store-unit-test-%%%%-%%%%-%%%%-%%%%").string())
-      .string();
 }
 
 /**
@@ -75,7 +69,7 @@ class ValueStoreFile final {
   /** writes the value store to a new file */
   template <typename ValueStoreT>
   static ValueStoreFile Write(ValueStoreT* value_store) {
-    const std::string filename = UniqueValueStorePath();
+    const std::string filename = UniqueTempPath();
     {
       std::ofstream out_stream(filename, std::ios::binary);
       value_store->Write(out_stream);

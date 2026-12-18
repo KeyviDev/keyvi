@@ -36,18 +36,13 @@
 #include "keyvi/dictionary/fsa/internal/json_dictionary_compiler_version_wrapper.h"
 #include "keyvi/index/constants.h"
 #include "keyvi/testing/temp_dictionary.h"
+#include "keyvi/testing/temp_path.h"
 
 namespace keyvi::bin {
 
 namespace {
 
 using dictionary::fsa::internal::value_store_t;
-
-/** a path in the temp directory that does not exist */
-std::string UniquePath() {
-  return (boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("keyvimerger-test-%%%%-%%%%-%%%%"))
-      .string();
-}
 
 /** runs keyvimerger with the given arguments, returns the exit code and the error output */
 std::pair<int, std::string> RunKeyviMerger(const std::vector<std::string>& args) {
@@ -56,7 +51,7 @@ std::pair<int, std::string> RunKeyviMerger(const std::vector<std::string>& args)
   BOOST_REQUIRE(boost::filesystem::is_regular_file(path));
 
   // the error output goes to a file, read after the process exited: reading from a pipe is not reliable on macOS
-  const std::string errors_file = UniquePath();
+  const std::string errors_file = testing::UniqueTempPath();
   boost::asio::io_context ctx;
   boost::process::v2::process process(
       ctx, path.string(), args,
@@ -97,7 +92,7 @@ BOOST_AUTO_TEST_CASE(MergeKeepsFormat) {
   for (const value_store_t type : {value_store_t::JSON, value_store_t::JSON_V2}) {
     const testing::TempDictionary input_1 = Compile(type, {{"a", R"({"x":1})"}, {"b", R"({"x":2})"}});
     const testing::TempDictionary input_2 = Compile(type, {{"b", R"({"x":3})"}, {"c", "[1,2]"}});
-    const std::string output = UniquePath();
+    const std::string output = testing::UniqueTempPath();
 
     BOOST_CHECK_EQUAL(0,
                       RunKeyviMerger({"-i", input_1.GetFileName(), "-i", input_2.GetFileName(), "-o", output}).first);
@@ -122,19 +117,19 @@ BOOST_AUTO_TEST_CASE(MergeMixedFormatsFails) {
   // the error names the format of every input
   const std::vector<std::string> expected = {"same format", json + ": JSON value_store_version 1",
                                              json2 + ": JSON value_store_version 2"};
-  CheckKeyviMergerFails({"-i", json, "-i", json2, "-o", UniquePath()}, expected);
-  CheckKeyviMergerFails({"-i", json2, "-i", json, "-o", UniquePath()}, expected);
+  CheckKeyviMergerFails({"-i", json, "-i", json2, "-o", testing::UniqueTempPath()}, expected);
+  CheckKeyviMergerFails({"-i", json2, "-i", json, "-o", testing::UniqueTempPath()}, expected);
 }
 
 BOOST_AUTO_TEST_CASE(MergeOtherTypesFails) {
   std::vector<std::pair<std::string, std::string>> input = {{"a", "b"}};
   const testing::TempDictionary strings(&input);
-  CheckKeyviMergerFails({"-i", strings.GetFileName(), "-o", UniquePath()},
+  CheckKeyviMergerFails({"-i", strings.GetFileName(), "-o", testing::UniqueTempPath()},
                         {strings.GetFileName() + ": not a JSON dictionary"});
 }
 
 BOOST_AUTO_TEST_CASE(MissingInputFails) {
-  CheckKeyviMergerFails({"-i", UniquePath(), "-o", UniquePath()}, {"not found"});
+  CheckKeyviMergerFails({"-i", testing::UniqueTempPath(), "-o", testing::UniqueTempPath()}, {"not found"});
 }
 
 BOOST_AUTO_TEST_SUITE_END()
