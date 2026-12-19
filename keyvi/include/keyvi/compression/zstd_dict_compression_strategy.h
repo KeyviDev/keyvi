@@ -35,6 +35,7 @@
 
 #include "keyvi/compression/compression_algorithm.h"
 #include "keyvi/compression/compression_strategy.h"
+#include "keyvi/compression/zstd_magicless_compression_strategy.h"
 
 namespace keyvi::compression {
 
@@ -72,7 +73,6 @@ struct ZstdDictCompressionStrategy final : public CompressionStrategy {
   ~ZstdDictCompressionStrategy() override = default;
 
   void DoCompress(buffer_t* buffer, size_t offset, const char* raw, size_t raw_size) override {
-    static constexpr size_t PREFIX_SIZE = 4;
     if (!cctx_) {
       if (dictionary_.empty()) {
         throw std::logic_error("zstd dict compression strategy created for decompression only");
@@ -92,35 +92,12 @@ struct ZstdDictCompressionStrategy final : public CompressionStrategy {
       throw std::runtime_error(std::string("zstd dict compression failed: ") + ZSTD_getErrorName(output_length));
       // GCOVR_EXCL_STOP
     }
-    if (output_length < PREFIX_SIZE || std::memcmp(frame, FramePrefix().data(), PREFIX_SIZE) != 0) {
-      // GCOVR_EXCL_START
-      throw std::runtime_error("zstd dict compression failed: unexpected frame format");
-      // GCOVR_EXCL_STOP
-    }
-
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic)
-    std::memmove(frame, frame + PREFIX_SIZE, output_length - PREFIX_SIZE);
-    buffer->resize(offset + output_length - PREFIX_SIZE);
+    buffer->resize(offset + ZstdMagiclessFrame::RemovePrefix(frame, output_length, "zstd dict"));
   }
 
   std::string Decompress(const char* data, const size_t size) const override {
-    // reassemble the frame in a buffer per thread: copying the compressed data is cheap compared to the
-    // decompression
-    thread_local std::string frame;
-
-    // keep the buffer for typical values, but do not keep large buffers per thread (also on error)
-    // NOLINTNEXTLINE(cppcoreguidelines-special-member-functions,hicpp-special-member-functions)
-    struct ReleaseLargeBuffer {
-      std::string* buffer;
-      ~ReleaseLargeBuffer() {
-        if (buffer->capacity() > MAX_RETAINED_FRAME_BUFFER_SIZE) {
-          std::string().swap(*buffer);
-        }
-      }
-    } const release_large_buffer{&frame};
-
-    frame.assign(FramePrefix()).append(data, size);
-    return DecompressFrame(frame.data(), frame.size());
+    return ZstdMagiclessFrame::Decompress(
+        data, size, [this](const char* frame, const size_t frame_size) { return DecompressFrame(frame, frame_size); });
   }
 
   [[nodiscard]] CompressionAlgorithm GetCompressionAlgorithm() const override { return ZSTD_DICT_COMPRESSION; }
@@ -129,15 +106,11 @@ struct ZstdDictCompressionStrategy final : public CompressionStrategy {
 
   [[nodiscard]] uint64_t GetFileVersionMin() const override { return 4; }
 
-  /** The magic number of the zstd1 frame format (0xFD2FB528, little endian), the bytes left out of every frame. */
-  static std::string FramePrefix() { return {"\x28\xb5\x2f\xfd", 4}; }
+  static std::string FramePrefix() { return ZstdMagiclessFrame::Prefix(); }
 
   [[nodiscard]] std::string GetFramePrefix() const override { return FramePrefix(); }
 
  private:
-  /** maximum size of the frame buffer kept per thread for decompression */
-  static constexpr size_t MAX_RETAINED_FRAME_BUFFER_SIZE = size_t{1024} * 1024;
-
   std::string dictionary_;
   std::unique_ptr<ZSTD_DDict, decltype(&ZSTD_freeDDict)> ddict_;
   std::unique_ptr<ZSTD_CCtx, decltype(&ZSTD_freeCCtx)> cctx_{nullptr, &ZSTD_freeCCtx};
