@@ -23,6 +23,7 @@
  *      Author: hendrik
  */
 
+#include <cstddef>
 #include <cstring>
 #include <string>
 
@@ -164,6 +165,37 @@ BOOST_AUTO_TEST_CASE(AppendLargeChunk) {
   BOOST_CHECK_EQUAL('e', (static_cast<char*>(m.GetAddress(14000))[0]));
   BOOST_CHECK_EQUAL('h', (static_cast<char*>(m.GetAddress(16383))[0]));
 
+  boost::filesystem::remove_all(path);
+}
+
+BOOST_AUTO_TEST_CASE(CompareMultipleChunks) {
+  const size_t chunk_size = 1024;
+
+  boost::filesystem::path path = boost::filesystem::temp_directory_path();
+  path /= boost::filesystem::unique_path("dictionary-fsa-unittest-%%%%-%%%%-%%%%-%%%%");
+  boost::filesystem::create_directory(path);
+  {
+    MemoryMapManager m(chunk_size, path, "compare test");
+
+    // starts in the middle of the 1st chunk and spans 5 chunks
+    std::string data;
+    for (size_t i = 0; i < 4 * chunk_size; ++i) {
+      data.push_back(static_cast<char>('a' + (i % 26)));
+    }
+    m.Append(std::string(100, ' ').data(), 100);
+    m.Append(data.data(), data.size());
+
+    BOOST_CHECK(m.Compare(100, data.data(), data.size()));
+    BOOST_CHECK(m.Compare(100, data.data(), 0));
+    BOOST_CHECK(m.Compare(100 + 1500, data.substr(1500, 2000).data(), 2000));
+
+    // a difference in each chunk
+    for (const size_t position : {size_t{0}, size_t{1000}, size_t{2000}, size_t{3000}, data.size() - 1}) {
+      std::string other = data;
+      other[position] = '#';
+      BOOST_CHECK(!m.Compare(100, other.data(), other.size()));
+    }
+  }
   boost::filesystem::remove_all(path);
 }
 
