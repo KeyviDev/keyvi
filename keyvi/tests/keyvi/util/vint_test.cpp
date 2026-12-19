@@ -174,6 +174,8 @@ BOOST_AUTO_TEST_CASE(FlaggedVIntEncodeDecode) {
       size_t written_bytes = 0;
       encodeFlaggedVarInt(value, flag, &buffer, &written_bytes);
       BOOST_CHECK_EQUAL(buffer.size(), written_bytes);
+      BOOST_CHECK_EQUAL(buffer.size(), getFlaggedVarIntLength(value));
+      BOOST_CHECK_EQUAL(static_cast<char>(getFlaggedVarIntFirstByte(value, flag)), buffer[0]);
       buffer.append("xyz");
 
       size_t decoded_value = 0;
