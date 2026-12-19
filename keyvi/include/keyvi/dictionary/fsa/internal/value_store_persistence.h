@@ -107,10 +107,9 @@ struct RawPointerForCompare final {
         return false;
       }
 
-      TRACE("check equality, 3rd buffer %d %d %d", l.GetOffset(), value_size_, keyvi::util::getVarintLength(length_l));
+      TRACE("check equality, 3rd buffer %d %d %d", l.GetOffset(), value_size_, keyvi::util::getVarIntLength(length_l));
       // we know the length, skip the length byte and compare the value
-      return persistence_->Compare(l.GetOffset() + keyvi::util::getVarIntLength(length_l),
-                                   reinterpret_cast<const void*>(value_), value_size_);
+      return persistence_->Compare(l.GetOffset() + keyvi::util::getVarIntLength(length_l), value_, value_size_);
     }
 
     // we do not know the length, first get it, then compare
@@ -128,8 +127,7 @@ struct RawPointerForCompare final {
     }
 
     TRACE("check equality, 3rd buffer %d %d", l.GetOffset(), value_size_);
-    return persistence_->Compare(l.GetOffset() + keyvi::util::getVarIntLength(length_l),
-                                 reinterpret_cast<const void*>(value_), value_size_);
+    return persistence_->Compare(l.GetOffset() + keyvi::util::getVarIntLength(length_l), value_, value_size_);
   }
 
  private:
