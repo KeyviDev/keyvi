@@ -36,8 +36,8 @@ BOOST_AUTO_TEST_CASE(FlaggedCompare) {
   const boost::filesystem::path path(testing::UniqueTempPath());
   boost::filesystem::create_directory(path);
   {
-    // the 2nd large value crosses a chunk boundary (like in value stores, a value spans at most 2 chunks)
-    MemoryMapManager persistence(100000, path, "flagged compare test");
+    // small chunks, so values and length prefixes cross chunk boundaries
+    MemoryMapManager persistence(1024, path, "flagged compare test");
 
     // a short value, a value with a 2 byte length prefix and a value longer than the length kept in RawPointer
     for (const size_t size : {size_t{10}, size_t{100}, size_t{70000}}) {
