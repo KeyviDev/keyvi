@@ -168,7 +168,7 @@ BOOST_AUTO_TEST_CASE(AppendLargeChunk) {
   boost::filesystem::remove_all(path);
 }
 
-BOOST_AUTO_TEST_CASE(CompareMultipleChunks) {
+BOOST_AUTO_TEST_CASE(CompareAndGetBufferMultipleChunks) {
   const size_t chunk_size = 1024;
 
   boost::filesystem::path path = boost::filesystem::temp_directory_path();
@@ -188,6 +188,14 @@ BOOST_AUTO_TEST_CASE(CompareMultipleChunks) {
     BOOST_CHECK(m.Compare(100, data.data(), data.size()));
     BOOST_CHECK(m.Compare(100, data.data(), 0));
     BOOST_CHECK(m.Compare(100 + 1500, data.substr(1500, 2000).data(), 2000));
+
+    // copies
+    std::string read(data.size(), ' ');
+    m.GetBuffer(100, read.data(), read.size());
+    BOOST_CHECK_EQUAL(data, read);
+    std::string part(2000, ' ');
+    m.GetBuffer(100 + 1500, part.data(), part.size());
+    BOOST_CHECK_EQUAL(data.substr(1500, 2000), part);
 
     // a difference in each chunk
     for (const size_t position : {size_t{0}, size_t{1000}, size_t{2000}, size_t{3000}, data.size() - 1}) {
