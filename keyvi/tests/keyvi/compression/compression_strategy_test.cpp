@@ -215,44 +215,17 @@ BOOST_AUTO_TEST_CASE(ZstdMagicless) {
   BOOST_CHECK_THROW(decompressor_by_code(ZSTD_MAGICLESS)(truncated.data(), truncated.size()), std::runtime_error);
 }
 
-BOOST_AUTO_TEST_CASE(ZstdDecompressWithPrefix) {
-  CompressionStrategy* const zstd = cached_compression_strategy_by_code(ZSTD_COMPRESSION);
-  for (const std::string& input : {std::string(), std::string("a"), std::string(100000, 'x'),
-                                   std::string("the quick brown fox jumps over the lazy dog")}) {
-    const std::string frame = zstd->Compress(input);
-
-    // any split works, the prefix can be longer or shorter than the magic number
-    for (size_t split = 0; split <= std::min<size_t>(9, frame.size()); ++split) {
-      const std::string prefix = frame.substr(0, split);
-      const std::string data = frame.substr(split);
-      BOOST_CHECK_EQUAL(input, ZstdCompressionStrategy::DoDecompressWithPrefix(prefix, data.data(), data.size()));
-    }
-  }
-
-  const std::string frame = zstd->Compress(std::string(1000, 'y') + "z");
-  const std::string prefix = frame.substr(0, 4);
-  const std::string body = frame.substr(4);
-  // truncated
-  BOOST_CHECK_THROW(ZstdCompressionStrategy::DoDecompressWithPrefix(prefix, body.data(), body.size() - 1),
-                    std::runtime_error);
-  // wrong prefix
-  BOOST_CHECK_THROW(ZstdCompressionStrategy::DoDecompressWithPrefix("abcd", body.data(), body.size()),
-                    std::runtime_error);
-  // garbage
-  BOOST_CHECK_THROW(ZstdCompressionStrategy::DoDecompressWithPrefix(prefix, "", 0), std::runtime_error);
-}
-
-BOOST_AUTO_TEST_CASE(ZstdDecompressWithPrefixLargeFrame) {
+BOOST_AUTO_TEST_CASE(ZstdMagiclessLargeFrame) {
   // a frame larger than the buffer kept per thread, the buffer is released and allocated again
   std::string large;
   uint32_t state = 42;
-  for (size_t i = 0; i < 2 * ZstdCompressionStrategy::MAX_RETAINED_FRAME_BUFFER_SIZE; ++i) {
+  for (size_t i = 0; i < 2 * ZstdMagiclessFrame::MAX_RETAINED_FRAME_BUFFER_SIZE; ++i) {
     state = (state * 1664525U) + 1013904223U;  // incompressible
     large.push_back(static_cast<char>(state >> 24U));
   }
   CompressionStrategy* const zstd_magicless = cached_compression_strategy_by_code(ZSTD_MAGICLESS);
   const std::string compressed_large = zstd_magicless->Compress(large);
-  BOOST_REQUIRE(compressed_large.size() > ZstdCompressionStrategy::MAX_RETAINED_FRAME_BUFFER_SIZE);
+  BOOST_REQUIRE(compressed_large.size() > ZstdMagiclessFrame::MAX_RETAINED_FRAME_BUFFER_SIZE);
   const std::string compressed_small = zstd_magicless->Compress("small");
 
   for (int i = 0; i < 2; ++i) {
