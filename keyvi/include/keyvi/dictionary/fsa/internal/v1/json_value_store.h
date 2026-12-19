@@ -22,8 +22,8 @@
  *      Author: David Mark Nemeskey<nemeskey.david@gmail.com>
  */
 
-#ifndef KEYVI_DICTIONARY_FSA_INTERNAL_JSON_VALUE_STORE_H_
-#define KEYVI_DICTIONARY_FSA_INTERNAL_JSON_VALUE_STORE_H_
+#ifndef KEYVI_DICTIONARY_FSA_INTERNAL_V1_JSON_VALUE_STORE_H_
+#define KEYVI_DICTIONARY_FSA_INTERNAL_V1_JSON_VALUE_STORE_H_
 
 #include <algorithm>
 #include <functional>
@@ -62,6 +62,7 @@ namespace keyvi {
 namespace dictionary {
 namespace fsa {
 namespace internal {
+namespace v1 {
 
 class JsonValueStoreBase {
  public:
@@ -417,12 +418,14 @@ class JsonValueStoreReader final : public IValueStoreReader {
   const char* GetValueStorePayload() const override { return strings_; }
 };
 
+} /* namespace v1 */
+
 template <>
 struct ValueStoreComponents<value_store_t::JSON> {
-  using value_store_writer_t = JsonValueStore;
-  using value_store_reader_t = JsonValueStoreReader;
-  using value_store_merger_t = JsonValueStoreMerge;
-  using value_store_append_merger_t = JsonValueStoreAppendMerge;
+  using value_store_writer_t = v1::JsonValueStore;
+  using value_store_reader_t = v1::JsonValueStoreReader;
+  using value_store_merger_t = v1::JsonValueStoreMerge;
+  using value_store_append_merger_t = v1::JsonValueStoreAppendMerge;
 };
 
 } /* namespace internal */
@@ -430,4 +433,4 @@ struct ValueStoreComponents<value_store_t::JSON> {
 } /* namespace dictionary */
 } /* namespace keyvi */
 
-#endif  // KEYVI_DICTIONARY_FSA_INTERNAL_JSON_VALUE_STORE_H_
+#endif  // KEYVI_DICTIONARY_FSA_INTERNAL_V1_JSON_VALUE_STORE_H_

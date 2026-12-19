@@ -29,10 +29,11 @@
 #include "keyvi/dictionary/fsa/internal/int_inner_weights_value_store.h"
 #include "keyvi/dictionary/fsa/internal/int_value_store.h"
 #include "keyvi/dictionary/fsa/internal/ivalue_store.h"
-#include "keyvi/dictionary/fsa/internal/json_value_store.h"
 #include "keyvi/dictionary/fsa/internal/memory_map_flags.h"
 #include "keyvi/dictionary/fsa/internal/null_value_store.h"
 #include "keyvi/dictionary/fsa/internal/string_value_store.h"
+#include "keyvi/dictionary/fsa/internal/v1/json_value_store.h"
+#include "keyvi/dictionary/fsa/internal/v2/json_value_store.h"
 #include "keyvi/dictionary/fsa/internal/value_store_properties.h"
 
 namespace keyvi {
@@ -63,6 +64,9 @@ class ValueStoreFactory final {
                                                                                                properties);
       case value_store_t::FLOAT_VECTOR:
         return new ValueStoreComponents<value_store_t::FLOAT_VECTOR>::value_store_reader_t(file_mapping, properties);
+      case value_store_t::JSON_V2:
+        return new ValueStoreComponents<value_store_t::JSON_V2>::value_store_reader_t(file_mapping, properties,
+                                                                                      loading_strategy);
       default:
         throw std::invalid_argument("Unknown Value Storage type");
     }

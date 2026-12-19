@@ -11,7 +11,7 @@ cdef extern from "keyvi/dictionary/dictionary_types.h" namespace "keyvi::diction
         JsonDictionaryMerger(libcpp_map[libcpp_utf8_string, libcpp_utf8_string] value_store_params) except +
         void Add(libcpp_utf8_string) except + # wrap-as:add
         void SetManifest(libcpp_utf8_string) except + # wrap-as:set_manifest
-        void Merge(libcpp_utf8_string) nogil # wrap-as:merge
+        void Merge(libcpp_utf8_string) nogil except + # wrap-as:merge
 
 cdef extern from "keyvi/dictionary/dictionary_types.h" namespace "keyvi::dictionary":
     cdef cppclass CompletionDictionaryMerger:
@@ -19,7 +19,7 @@ cdef extern from "keyvi/dictionary/dictionary_types.h" namespace "keyvi::diction
         CompletionDictionaryMerger(libcpp_map[libcpp_utf8_string, libcpp_utf8_string] value_store_params) except +
         void Add(libcpp_utf8_string) except + # wrap-as:add
         void SetManifest(libcpp_utf8_string) except + # wrap-as:set_manifest
-        void Merge(libcpp_utf8_string) nogil # wrap-as:merge
+        void Merge(libcpp_utf8_string) nogil except + # wrap-as:merge
 
 cdef extern from "keyvi/dictionary/dictionary_types.h" namespace "keyvi::dictionary":
     cdef cppclass StringDictionaryMerger:
@@ -27,7 +27,7 @@ cdef extern from "keyvi/dictionary/dictionary_types.h" namespace "keyvi::diction
         StringDictionaryMerger(libcpp_map[libcpp_utf8_string, libcpp_utf8_string] value_store_params) except +
         void Add(libcpp_utf8_string) except + # wrap-as:add
         void SetManifest(libcpp_utf8_string) except + # wrap-as:set_manifest
-        void Merge(libcpp_utf8_string) nogil # wrap-as:merge
+        void Merge(libcpp_utf8_string) nogil except + # wrap-as:merge
 
 cdef extern from "keyvi/dictionary/dictionary_types.h" namespace "keyvi::dictionary":
     cdef cppclass KeyOnlyDictionaryMerger:
@@ -35,7 +35,7 @@ cdef extern from "keyvi/dictionary/dictionary_types.h" namespace "keyvi::diction
         KeyOnlyDictionaryMerger(libcpp_map[libcpp_utf8_string, libcpp_utf8_string] value_store_params) except +
         void Add(libcpp_utf8_string) except + # wrap-as:add
         void SetManifest(libcpp_utf8_string) except + # wrap-as:set_manifest
-        void Merge(libcpp_utf8_string) nogil # wrap-as:merge
+        void Merge(libcpp_utf8_string) nogil except + # wrap-as:merge
 
 cdef extern from "keyvi/dictionary/dictionary_types.h" namespace "keyvi::dictionary":
     cdef cppclass IntDictionaryMerger:
@@ -43,4 +43,4 @@ cdef extern from "keyvi/dictionary/dictionary_types.h" namespace "keyvi::diction
         IntDictionaryMerger(libcpp_map[libcpp_utf8_string, libcpp_utf8_string] value_store_params) except +
         void Add(libcpp_utf8_string) except + # wrap-as:add
         void SetManifest(libcpp_utf8_string) except + # wrap-as:set_manifest
-        void Merge(libcpp_utf8_string) nogil # wrap-as:merge
+        void Merge(libcpp_utf8_string) nogil except + # wrap-as:merge
