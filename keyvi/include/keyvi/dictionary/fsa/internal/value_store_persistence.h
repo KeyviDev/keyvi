@@ -149,9 +149,9 @@ struct RawPointerForCompareFlagged final {
   RawPointerForCompareFlagged(const char* value, size_t value_size, bool flag, PersistenceT* persistence)
       : value_(value),
         value_size_(value_size),
+        flag_(flag),
         persistence_(persistence),
         hashcode_(static_cast<HashCodeTypeT>(keyvi::util::HashBytes(value, value_size))) {
-    keyvi::util::encodeFlaggedVarInt(value_size, flag, &length_prefix_);
     TRACE("hashcode %lld", static_cast<long long>(hashcode_));  // NOLINT(runtime/int)
   }
 
@@ -166,21 +166,36 @@ struct RawPointerForCompareFlagged final {
     }
 
     TRACE("check equality, 2nd length");
-    // the length is only known if below the maximum, if not, comparing the length prefix compares the length
-    if (stored.GetLength() < std::numeric_limits<uint16_t>::max() && stored.GetLength() != value_size_) {
-      return false;
+    if (stored.GetLength() < std::numeric_limits<uint16_t>::max()) {
+      if (stored.GetLength() != value_size_) {
+        return false;
+      }
+
+      TRACE("check equality, 3rd buffer %d %d", stored.GetOffset(), value_size_);
+      // we know the length, so the length prefix only differs in the flag, which is in the 1st byte: compare the 1st
+      // byte, skip the rest of the length prefix and compare the value
+      const auto first_byte = static_cast<char>(keyvi::util::getFlaggedVarIntFirstByte(value_size_, flag_));
+      return persistence_->Compare(stored.GetOffset(), &first_byte, 1) &&
+             persistence_->Compare(stored.GetOffset() + keyvi::util::getFlaggedVarIntLength(value_size_), value_,
+                                   value_size_);
     }
 
+    // we do not know the length (large values), compare the length prefix (length and flag), then the value
+    if (value_size_ < std::numeric_limits<uint16_t>::max()) {
+      return false;
+    }
+    std::string length_prefix;
+    keyvi::util::encodeFlaggedVarInt(value_size_, flag_, &length_prefix);
+
     TRACE("check equality, 3rd buffer %d %d", stored.GetOffset(), value_size_);
-    // compare the length prefix (length and flag), then the value
-    return persistence_->Compare(stored.GetOffset(), length_prefix_.data(), length_prefix_.size()) &&
-           persistence_->Compare(stored.GetOffset() + length_prefix_.size(), value_, value_size_);
+    return persistence_->Compare(stored.GetOffset(), length_prefix.data(), length_prefix.size()) &&
+           persistence_->Compare(stored.GetOffset() + length_prefix.size(), value_, value_size_);
   }
 
  private:
   const char* value_;
   size_t value_size_;
-  std::string length_prefix_;
+  bool flag_;
   PersistenceT* persistence_;
   HashCodeTypeT hashcode_;
 };
