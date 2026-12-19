@@ -537,24 +537,13 @@ class JsonValueStoreReader final : public IValueStoreReader {
   JsonValueStoreReader(boost::interprocess::file_mapping* file_mapping, const ValueStoreProperties& properties,
                        loading_strategy_types loading_strategy = loading_strategy_types::lazy)
       : IValueStoreReader(file_mapping, properties),
+        strings_region_(MapValues(file_mapping, properties, loading_strategy)),
+        strings_(static_cast<const char*>(strings_region_->get_address())),
         compression_algorithm_(compression::compression_algorithm_by_name(properties.GetCompression(), true)),
         compression_prefix_(compression::frame_prefix_by_code(compression_algorithm_)) {
     TRACE("JsonValueStoreReader construct");
 
     const size_t dictionary_size = CheckSpecializedProperties(properties);
-
-    const boost::interprocess::map_options_t map_options =
-        internal::MemoryMapFlags::ValuesGetMemoryMapOptions(loading_strategy);
-
-    strings_region_ = std::make_unique<boost::interprocess::mapped_region>(
-        *file_mapping, boost::interprocess::read_only,
-        static_cast<boost::interprocess::offset_t>(properties.GetOffset()), properties.GetSize(), nullptr, map_options);
-
-    const auto advise = internal::MemoryMapFlags::ValuesGetMemoryMapAdvices(loading_strategy);
-
-    strings_region_->advise(advise);
-
-    strings_ = static_cast<const char*>(strings_region_->get_address());
 
     // the compression dictionary (only for zstd_dict) is stored at the end of the payload, after the values
     if (dictionary_size > 0) {
@@ -690,6 +679,17 @@ class JsonValueStoreReader final : public IValueStoreReader {
   }
 
   [[nodiscard]] const char* GetValueStorePayload() const override { return strings_; }
+
+  static std::unique_ptr<boost::interprocess::mapped_region> MapValues(boost::interprocess::file_mapping* file_mapping,
+                                                                       const ValueStoreProperties& properties,
+                                                                       const loading_strategy_types loading_strategy) {
+    auto region = std::make_unique<boost::interprocess::mapped_region>(
+        *file_mapping, boost::interprocess::read_only,
+        static_cast<boost::interprocess::offset_t>(properties.GetOffset()), properties.GetSize(), nullptr,
+        internal::MemoryMapFlags::ValuesGetMemoryMapOptions(loading_strategy));
+    region->advise(internal::MemoryMapFlags::ValuesGetMemoryMapAdvices(loading_strategy));
+    return region;
+  }
 };
 
 }  // namespace keyvi::dictionary::fsa::internal::v2
