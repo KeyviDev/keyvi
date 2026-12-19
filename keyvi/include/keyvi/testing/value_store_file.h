@@ -32,8 +32,6 @@
 #include <system_error>
 #include <utility>
 
-#include <boost/filesystem/operations.hpp>
-#include <boost/filesystem/path.hpp>
 #include <boost/interprocess/file_mapping.hpp>
 
 #include "keyvi/dictionary/fsa/internal/constants.h"

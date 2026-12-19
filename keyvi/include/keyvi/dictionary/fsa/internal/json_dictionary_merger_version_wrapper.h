@@ -33,6 +33,7 @@
 
 #include "keyvi/dictionary/dictionary_merger.h"
 #include "keyvi/dictionary/dictionary_properties.h"
+#include "keyvi/dictionary/fsa/internal/constants.h"
 #include "keyvi/dictionary/fsa/internal/json_dictionary_compiler_version_wrapper.h"
 #include "keyvi/dictionary/fsa/internal/v1/json_value_store.h"  // NOLINT(misc-include-cleaner): ValueStoreComponents
 #include "keyvi/dictionary/fsa/internal/v2/json_value_store.h"  // NOLINT(misc-include-cleaner): ValueStoreComponents
