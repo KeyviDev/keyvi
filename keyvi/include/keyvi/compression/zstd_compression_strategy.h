@@ -36,8 +36,6 @@
 #include <stdexcept>
 #include <string>
 
-#include "keyvi/dictionary/fsa/internal/constants.h"
-
 #ifndef ZSTD_DEFAULT_CLEVEL
 
 /*-=====  Pre-defined compression levels  =====-*/
