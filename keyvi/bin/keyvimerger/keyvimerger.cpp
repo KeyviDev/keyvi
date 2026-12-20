@@ -85,12 +85,13 @@ int main(int argc, char** argv) try {
       boost::program_options::command_line_parser(argc, argv).options(description).positional(p).run(), vm);
   boost::program_options::notify(vm);
 
-  if (vm.contains("help")) {
+  // not contains(): MSVC links variables_map's std::map from the boost DLL, which does not export it
+  if (vm.count("help") != 0U) {
     std::cout << description;
     return 0;
   }
 
-  if (vm.contains("input-file") && vm.contains("output-file")) {
+  if ((vm.count("input-file") != 0U) && (vm.count("output-file") != 0U)) {
     input_files = vm["input-file"].as<std::vector<std::string>>();
     output_file = vm["output-file"].as<std::string>();
 
@@ -109,7 +110,7 @@ int main(int argc, char** argv) try {
     }
 
     keyvi::util::parameters_t params = extract_parameters(vm);
-    if (vm.contains("memory-limit")) {
+    if (vm.count("memory-limit") != 0U) {
       params[MEMORY_LIMIT_KEY] = vm["memory-limit"].as<std::string>();
     }
 
