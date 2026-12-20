@@ -47,7 +47,7 @@ jobs:
 
         # re-use the cache from the linux build
       - name: ccache
-        uses: hendrikmuhs/ccache-action@v1.2.27
+        uses: hendrikmuhs/ccache-action@v1.2.28
         with:
           key: ${{ runner.os }}-${{ env.BUILD_TYPE }}
 
