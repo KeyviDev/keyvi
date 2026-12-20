@@ -108,7 +108,7 @@ JSON values are often small and similar to each other, e.g. product data with th
 small values hardly get smaller. With compression ``'zstd_dict'`` (``value_store_version`` ``'2'``), values are
 compressed with a zstd dictionary that is trained on samples of the values, which works well even for small values.
 
-Train the dictionary with ``ZstdDictionaryTrainer``, then pass it as ``compression_dictionary`` to the compiler.
+Train the dictionary with ``JsonZstdDictionaryTrainer``, then pass it as ``compression_dictionary`` to the compiler.
 Pass the same ``params`` to the trainer as to the compiler: the trainer converts values like the compiler does
 (e.g. ``floating_point_precision``) and ignores the parameters that do not apply.
 
@@ -116,11 +116,11 @@ Pass the same ``params`` to the trainer as to the compiler: the trainer converts
 
    import json
 
-   from keyvi.compiler import JsonDictionaryCompiler, ZstdDictionaryTrainer
+   from keyvi.compiler import JsonDictionaryCompiler, JsonZstdDictionaryTrainer
 
    params = {"value_store_version": "2", "floating_point_precision": "single"}
 
-   trainer = ZstdDictionaryTrainer(params)
+   trainer = JsonZstdDictionaryTrainer(params)
    for value in values:
        trainer.add(json.dumps(value))
    compression_dictionary = trainer.train()
@@ -140,7 +140,7 @@ and is stored once in the dictionary file.
 
 Dictionaries can only be merged if they use the same compression dictionary.
 
-.. autoclass:: keyvi.compiler.ZstdDictionaryTrainer
+.. autoclass:: keyvi.compiler.JsonZstdDictionaryTrainer
    :members:
 
 Compilers

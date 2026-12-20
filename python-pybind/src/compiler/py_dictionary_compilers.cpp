@@ -64,7 +64,7 @@ void init_keyvi_dictionary_compilers(const py::module_& module) {
   "smaller and requires a newer keyvi version to read, it compresses every value (``compression_threshold`` " \
   "does not apply).\n"                                                                                        \
   "- ``compression_dictionary`` (bytes): zstd dictionary for compression ``'zstd_dict'`` "                    \
-  "(``value_store_version`` ``'2'`` only), stored in the dictionary, see ``ZstdDictionaryTrainer``.\n"        \
+  "(``value_store_version`` ``'2'`` only), stored in the dictionary, see ``JsonZstdDictionaryTrainer``.\n"    \
   "- ``floating_point_precision`` (str): Set to ``'single'`` for 32-bit floats (default: double precision).\n"
 #define PARAMS_MERGER_COMMON                                                                      \
   "\n\nAccepted ``params``:\n\n"                                                                  \
@@ -208,7 +208,7 @@ void init_keyvi_dictionary_compilers(const py::module_& module) {
            py::call_guard<py::gil_scoped_release>(), "Write the dictionary to a file.");
 
   py::class_<JsonZstdDictionaryTrainer>(
-      module, "ZstdDictionaryTrainer",
+      module, "JsonZstdDictionaryTrainer",
       "Trains a zstd dictionary for the JSON compilers with compression ``'zstd_dict'`` "
       "(parameter ``compression_dictionary``).\n\n"
       "Values are converted to msgpack like the JSON compilers do, ``params`` are the parameters of the compiler "

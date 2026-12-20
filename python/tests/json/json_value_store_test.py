@@ -186,20 +186,20 @@ def product(i):
 
 
 def train(params, values, **kwargs):
-    trainer = keyvi.compiler.ZstdDictionaryTrainer(params, **kwargs)
+    trainer = keyvi.compiler.JsonZstdDictionaryTrainer(params, **kwargs)
     for value in values:
         trainer.add(json.dumps(value))
     return trainer
 
 
 requires_trainer = pytest.mark.skipif(
-    not hasattr(keyvi.compiler, "ZstdDictionaryTrainer"),
-    reason="the zstd dictionary trainer is only supported by the pybind11 bindings",
+    not hasattr(keyvi.compiler, "JsonZstdDictionaryTrainer"),
+    reason="the JSON zstd dictionary trainer is only supported by the pybind11 bindings",
 )
 
 
 @requires_trainer
-def test_zstd_dictionary_trainer(tmp_path):
+def test_json_zstd_dictionary_trainer(tmp_path):
     params = {"value_store_version": "2", "floating_point_precision": "single"}
     trainer = train(params, (product(i) for i in range(3000)), max_samples=1000)
     assert trainer.number_of_values == 3000
@@ -226,7 +226,7 @@ def test_zstd_dictionary_trainer(tmp_path):
 
 
 @requires_trainer
-def test_zstd_dictionary_trainer_parameters():
+def test_json_zstd_dictionary_trainer_parameters():
     values = [product(i) for i in range(2000)]
     # values are converted like in the compiler
     assert (
@@ -245,8 +245,8 @@ def test_zstd_dictionary_trainer_parameters():
 
 
 @requires_trainer
-def test_zstd_dictionary_trainer_errors():
+def test_json_zstd_dictionary_trainer_errors():
     with pytest.raises(RuntimeError, match="not enough samples"):
         train({}, [1, 2, 3]).train()
     with pytest.raises(ValueError, match="max_samples"):
-        keyvi.compiler.ZstdDictionaryTrainer({}, 0)
+        keyvi.compiler.JsonZstdDictionaryTrainer({}, 0)
