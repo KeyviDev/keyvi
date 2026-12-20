@@ -17,14 +17,13 @@
 //
 
 #include <cstdlib>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <utility>
 #include <vector>
 
-#include <boost/asio/buffer.hpp>
 #include <boost/asio/io_context.hpp>
-#include <boost/asio/read.hpp>
-#include <boost/asio/readable_pipe.hpp>
 #include <boost/filesystem.hpp>
 #include <boost/process/v2/process.hpp>
 #include <boost/process/v2/stdio.hpp>
@@ -37,6 +36,12 @@ namespace keyvi::bin {
 
 namespace {
 
+/** a path in the temp directory that does not exist */
+std::string UniquePath() {
+  return (boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("keyvimerger-test-%%%%-%%%%-%%%%"))
+      .string();
+}
+
 /** runs keyvimerger, checks that it fails with an error message that contains expected */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 void CheckKeyviMergerFails(const std::vector<std::string>& args, const std::string& expected) {
@@ -44,23 +49,23 @@ void CheckKeyviMergerFails(const std::vector<std::string>& args, const std::stri
   path /= DEFAULT_KEYVIMERGER_BIN;  // NOLINT(cppcoreguidelines-pro-bounds-array-to-pointer-decay,hicpp-no-array-decay)
   BOOST_REQUIRE(boost::filesystem::is_regular_file(path));
 
+  // the error output goes to a file, read after the process exited: reading from a pipe is not reliable on macOS
+  const std::string errors_file = UniquePath();
   boost::asio::io_context ctx;
-  boost::asio::readable_pipe error_pipe(ctx);
-  boost::process::v2::process process(ctx, path.string(), args,
-                                      boost::process::v2::process_stdio{nullptr, nullptr, error_pipe});
-  std::string errors;
-  boost::system::error_code ec;  // EOF once the process exits
-  boost::asio::read(error_pipe, boost::asio::dynamic_buffer(errors), ec);
+  boost::process::v2::process process(
+      ctx, path.string(), args,
+      boost::process::v2::process_stdio{
+          .in = nullptr, .out = nullptr, .err = boost::process::v2::filesystem::path(errors_file)});
+  const int exit_code = process.wait();
 
-  BOOST_CHECK_EQUAL(1, process.wait());
+  std::ifstream errors_stream(errors_file);
+  const std::string errors{std::istreambuf_iterator<char>(errors_stream), std::istreambuf_iterator<char>()};
+  errors_stream.close();
+  boost::filesystem::remove(errors_file);
+
+  BOOST_CHECK_EQUAL(1, exit_code);
   BOOST_CHECK_MESSAGE(errors.rfind("ERROR: ", 0) == 0 && errors.find(expected) != std::string::npos,
                       "expected 'ERROR: ..." << expected << "...', got: " << errors);
-}
-
-/** a path in the temp directory that does not exist */
-std::string UniquePath() {
-  return (boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("keyvimerger-test-%%%%-%%%%-%%%%"))
-      .string();
 }
 
 }  // namespace
