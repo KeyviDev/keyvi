@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 
+import keyvi.compiler
 import pytest
 from keyvi.compiler import (
     JsonDictionaryCompiler,
@@ -171,3 +172,81 @@ def test_merge_different_compression(tmp_path):
     merger.add(file_2)
     with pytest.raises(ValueError, match="same compression"):
         merger.merge(str(tmp_path / "merged.kv"))
+
+
+def product(i):
+    colors = ["red", "blue", "black", "white", "green", "grey"]
+    categories = ["shoes", "boots", "jackets", "shirts", "bags"]
+    return {
+        "name": f"product {i * 7919 % 1000}",
+        "category": categories[i % len(categories)],
+        "color": colors[i * 3 % len(colors)],
+        "price": i % 300 + 0.5,
+    }
+
+
+def train(params, values, **kwargs):
+    trainer = keyvi.compiler.ZstdDictionaryTrainer(params, **kwargs)
+    for value in values:
+        trainer.add(json.dumps(value))
+    return trainer
+
+
+requires_trainer = pytest.mark.skipif(
+    not hasattr(keyvi.compiler, "ZstdDictionaryTrainer"),
+    reason="the zstd dictionary trainer is only supported by the pybind11 bindings",
+)
+
+
+@requires_trainer
+def test_zstd_dictionary_trainer(tmp_path):
+    params = {"value_store_version": "2", "floating_point_precision": "single"}
+    trainer = train(params, (product(i) for i in range(3000)), max_samples=1000)
+    assert trainer.number_of_values == 3000
+    assert trainer.number_of_samples == 1000
+    dictionary = trainer.train(4096)
+    assert isinstance(dictionary, bytes)
+    assert 0 < len(dictionary) <= 4096
+
+    data = {f"key{i}": product(i) for i in range(10000, 12000)}
+    zstd = compile_to(tmp_path / "zstd.kv", {**params, "compression": "zstd"}, data)
+    zstd_dict = compile_to(
+        tmp_path / "zstd_dict.kv",
+        {**params, "compression": "zstd_dict", "compression_dictionary": dictionary},
+        data,
+    )
+    d = Dictionary(zstd_dict)
+    for key, value in data.items():
+        assert d[key].value == value
+    assert d.statistics()["Value Store"]["__compression"] == "zstd_dict"
+    assert (
+        d.statistics()["Value Store"]["size"]
+        < Dictionary(zstd).statistics()["Value Store"]["size"]
+    )
+
+
+@requires_trainer
+def test_zstd_dictionary_trainer_parameters():
+    values = [product(i) for i in range(2000)]
+    # values are converted like in the compiler
+    assert (
+        train({"floating_point_precision": "single"}, values).train()
+        != train({}, values).train()
+    )
+    # reproducible, the seed chooses the samples
+    assert (
+        train({}, values, max_samples=500).train()
+        == train({}, values, max_samples=500).train()
+    )
+    assert (
+        train({}, values, max_samples=500).train()
+        != train({}, values, max_samples=500, seed=1).train()
+    )
+
+
+@requires_trainer
+def test_zstd_dictionary_trainer_errors():
+    with pytest.raises(RuntimeError, match="not enough samples"):
+        train({}, [1, 2, 3]).train()
+    with pytest.raises(ValueError, match="max_samples"):
+        keyvi.compiler.ZstdDictionaryTrainer({}, 0)

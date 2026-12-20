@@ -59,6 +59,7 @@
 #include "keyvi/dictionary/fsa/internal/lru_generation_cache.h"
 #include "keyvi/dictionary/fsa/internal/memory_map_flags.h"
 #include "keyvi/dictionary/fsa/internal/memory_map_manager.h"
+#include "keyvi/dictionary/fsa/internal/v2/json_value_encoder.h"
 #include "keyvi/dictionary/fsa/internal/value_store_append_merge.h"
 #include "keyvi/dictionary/fsa/internal/value_store_persistence.h"
 #include "keyvi/dictionary/fsa/internal/value_store_properties.h"
@@ -66,7 +67,6 @@
 #include "keyvi/dictionary/loading_strategy.h"
 #include "keyvi/util/configuration.h"
 #include "keyvi/util/json_value.h"
-#include "keyvi/util/msgpack_util.h"
 #include "keyvi/util/serialization_utils.h"
 #include "keyvi/util/vint.h"
 #include "msgpack.hpp"
@@ -306,15 +306,9 @@ class JsonValueStoreMinimizationBase : public JsonValueStoreBase {
 class JsonValueStore final : public JsonValueStoreMinimizationBase {
  public:
   explicit JsonValueStore(const keyvi::util::parameters_t& parameters = keyvi::util::parameters_t())
-      : JsonValueStoreMinimizationBase(parameters) {
-    // NOLINTBEGIN(cppcoreguidelines-pro-bounds-array-to-pointer-decay,hicpp-no-array-decay)
+      : JsonValueStoreMinimizationBase(parameters), encoder_(parameters) {
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-array-to-pointer-decay,hicpp-no-array-decay)
     minimize_ = keyvi::util::mapGetBool(parameters, MINIMIZATION_KEY, true);
-    const auto float_mode = keyvi::util::mapGet<std::string>(parameters, SINGLE_PRECISION_FLOAT_KEY, {});
-    // NOLINTEND(cppcoreguidelines-pro-bounds-array-to-pointer-decay,hicpp-no-array-decay)
-
-    if (float_mode == "single") {
-      single_precision_float_ = true;
-    }
 
     CreateCompressor(parameters);
   }
@@ -327,8 +321,7 @@ class JsonValueStore final : public JsonValueStoreMinimizationBase {
    * the compression code prefix.
    */
   uint64_t AddValue(const value_t& value, bool* no_minimization) {
-    msgpack_buffer_.clear();
-    keyvi::util::JsonStringToMsgPack(value, &msgpack_buffer_, single_precision_float_);
+    encoder_.Encode(value, &msgpack_buffer_);
 
     bool uncompressed = true;
     const char* data = msgpack_buffer_.data();
@@ -381,7 +374,8 @@ class JsonValueStore final : public JsonValueStoreMinimizationBase {
  private:
   // the one and only compressor used for all values
   std::unique_ptr<compression::CompressionStrategy> compressor_;
-  bool single_precision_float_ = false;
+  // converts values to msgpack, shared with the JsonZstdDictionaryTrainer
+  JsonValueEncoder encoder_;
   bool minimize_ = true;
 
   compression::buffer_t string_buffer_;

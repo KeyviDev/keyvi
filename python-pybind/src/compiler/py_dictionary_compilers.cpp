@@ -19,13 +19,17 @@
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 
+#include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
 #include "keyvi/dictionary/dictionary_types.h"
+#include "keyvi/dictionary/fsa/internal/v2/json_zstd_dictionary_trainer.h"
 
 namespace py = pybind11;
 namespace kd = keyvi::dictionary;
+using keyvi::dictionary::fsa::internal::v2::JsonZstdDictionaryTrainer;
 
 template <typename Compiler>
 inline void py_compile(Compiler* c, std::function<void(const size_t a, const size_t b)> progress_callback) {
@@ -60,7 +64,7 @@ void init_keyvi_dictionary_compilers(const py::module_& module) {
   "smaller and requires a newer keyvi version to read, it compresses every value (``compression_threshold`` " \
   "does not apply).\n"                                                                                        \
   "- ``compression_dictionary`` (bytes): zstd dictionary for compression ``'zstd_dict'`` "                    \
-  "(``value_store_version`` ``'2'`` only), stored in the dictionary.\n"                                       \
+  "(``value_store_version`` ``'2'`` only), stored in the dictionary, see ``ZstdDictionaryTrainer``.\n"        \
   "- ``floating_point_precision`` (str): Set to ``'single'`` for 32-bit floats (default: double precision).\n"
 #define PARAMS_MERGER_COMMON                                                                      \
   "\n\nAccepted ``params``:\n\n"                                                                  \
@@ -202,6 +206,35 @@ void init_keyvi_dictionary_compilers(const py::module_& module) {
            "Signal that no more keys will be added.")
       .def("write_to_file", &kd::KeyOnlyDictionaryGenerator::WriteToFile, py::arg("filename"),
            py::call_guard<py::gil_scoped_release>(), "Write the dictionary to a file.");
+
+  py::class_<JsonZstdDictionaryTrainer>(
+      module, "ZstdDictionaryTrainer",
+      "Trains a zstd dictionary for the JSON compilers with compression ``'zstd_dict'`` "
+      "(parameter ``compression_dictionary``).\n\n"
+      "Values are converted to msgpack like the JSON compilers do, ``params`` are the parameters of the compiler "
+      "(e.g. ``floating_point_precision``), parameters that do not apply are ignored. Any number of values can be "
+      "added, the trainer keeps a random sample of at most ``max_samples`` values, ``seed`` makes it reproducible.")
+      .def(py::init<const keyvi::util::parameters_t&, size_t, uint64_t>(), py::arg("params") = py::dict(),
+           py::arg("max_samples") = keyvi::compression::ZstdDictionaryTrainer::DEFAULT_MAX_SAMPLES, py::arg("seed") = 0,
+           "Create a trainer.")
+      .def("add", &JsonZstdDictionaryTrainer::Add, py::arg("value"), "Add a value (JSON string).")
+      .def(
+          "train",
+          [](const JsonZstdDictionaryTrainer& trainer, const size_t dictionary_size) {
+            std::string dictionary;
+            {
+              py::gil_scoped_release release_gil;
+              dictionary = trainer.Train(dictionary_size);
+            }
+            return py::bytes(dictionary);
+          },
+          py::arg("dictionary_size") = keyvi::compression::ZstdDictionaryTrainer::DEFAULT_DICTIONARY_SIZE,
+          "Train the dictionary from the sampled values, returns at most ``dictionary_size`` bytes (less if there "
+          "is not enough data). Raises ``RuntimeError`` if the training fails, e.g. with too little data.")
+      .def_property_readonly("number_of_values", &JsonZstdDictionaryTrainer::GetNumberOfValues,
+                             "The number of values added.")
+      .def_property_readonly("number_of_samples", &JsonZstdDictionaryTrainer::GetNumberOfSamples,
+                             "The number of values kept for training, at most ``max_samples``.");
 
 #undef CREATE_COMPILER
 #undef PARAMS_COMMON
