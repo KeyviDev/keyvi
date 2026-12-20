@@ -23,16 +23,14 @@
  *      Author: hendrik
  */
 
+#include <cstddef>
 #include <exception>
-#include <functional>
 #include <iostream>
 #include <ostream>
 #include <stdexcept>
 #include <string>
-#include <utility>
 #include <vector>
 
-#include <boost/algorithm/string/split.hpp>
 #include <boost/filesystem/directory.hpp>
 #include <boost/filesystem/operations.hpp>
 #include <boost/program_options.hpp>
@@ -50,13 +48,12 @@
 keyvi::util::parameters_t extract_parameters(const boost::program_options::variables_map& vm) {
   keyvi::util::parameters_t ret;
   for (const auto& v : vm["parameter"].as<std::vector<std::string>>()) {
-    std::vector<std::string> key_value;
-    boost::split(key_value, v, [](auto&& PH1) { return std::equal_to<char>()(std::forward<decltype(PH1)>(PH1), '='); });
-    if (key_value.size() == 2) {
-      ret[key_value[0]] = key_value[1];
-    } else {
+    // key=value, exactly one '='
+    const size_t separator = v.find('=');
+    if (separator == std::string::npos || v.find('=', separator + 1) != std::string::npos) {
       throw std::invalid_argument("Invalid value store parameter format: " + v);
     }
+    ret[v.substr(0, separator)] = v.substr(separator + 1);
   }
   return ret;
 }
@@ -84,19 +81,16 @@ int main(int argc, char** argv) try {
   p.add("input-file", -1);
 
   boost::program_options::variables_map vm;
-  boost::program_options::store(boost::program_options::command_line_parser(argc, argv).options(description).run(), vm);
-  boost::program_options::notify(vm);
-
-  // parse positional options
   boost::program_options::store(
       boost::program_options::command_line_parser(argc, argv).options(description).positional(p).run(), vm);
   boost::program_options::notify(vm);
-  if (vm.count("help") != 0U) {
+
+  if (vm.contains("help")) {
     std::cout << description;
     return 0;
   }
 
-  if ((vm.count("input-file") != 0U) && (vm.count("output-file") != 0U)) {
+  if (vm.contains("input-file") && vm.contains("output-file")) {
     input_files = vm["input-file"].as<std::vector<std::string>>();
     output_file = vm["output-file"].as<std::string>();
 
@@ -115,7 +109,7 @@ int main(int argc, char** argv) try {
     }
 
     keyvi::util::parameters_t params = extract_parameters(vm);
-    if (vm.count("memory-limit") != 0U) {
+    if (vm.contains("memory-limit")) {
       params[MEMORY_LIMIT_KEY] = vm["memory-limit"].as<std::string>();
     }
 
