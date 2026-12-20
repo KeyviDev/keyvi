@@ -87,22 +87,21 @@ class MemoryMapManager final {
    * This API is to be used when GetAdress is not safe to use.
    */
   void GetBuffer(const size_t offset, void* buffer, const size_t buffer_length) {
-    size_t chunk_number = offset / chunk_size_;
-    size_t chunk_offset = offset % chunk_size_;
+    size_t read_offset = offset;
+    size_t buffer_offset = 0;
 
-    size_t first_chunk_size = std::min(buffer_length, chunk_size_ - chunk_offset);
-    size_t second_chunk_size = buffer_length - first_chunk_size;
+    while (buffer_offset < buffer_length) {
+      const size_t chunk_number = read_offset / chunk_size_;
+      const size_t chunk_offset = read_offset % chunk_size_;
+      const size_t copy_size = std::min(buffer_length - buffer_offset, chunk_size_ - chunk_offset);
 
-    void* chunk_address = GetChunk(chunk_number);
+      // NOLINTBEGIN(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+      std::memcpy(static_cast<char*>(buffer) + buffer_offset,
+                  static_cast<const char*>(GetChunk(chunk_number)) + chunk_offset, copy_size);
+      // NOLINTEND(cppcoreguidelines-pro-bounds-pointer-arithmetic)
 
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic)
-    std::memcpy(buffer, static_cast<char*>(chunk_address) + chunk_offset, first_chunk_size);
-
-    if (second_chunk_size > 0) {
-      void* chunk_address_part2 = GetChunk(chunk_number + 1);
-      // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic)
-      std::memcpy(static_cast<char*>(buffer) + first_chunk_size, static_cast<const char*>(chunk_address_part2),
-                  second_chunk_size);
+      buffer_offset += copy_size;
+      read_offset += copy_size;
     }
   }
 
@@ -148,29 +147,34 @@ class MemoryMapManager final {
     ++tail_;
   }
 
+  /**
+   * Compare the buffer with the data at the given offset, the data can span any number of chunks.
+   *
+   * @param offset the offset of the data
+   * @param buffer the buffer to compare with
+   * @param buffer_length the length of the buffer
+   * @return true if equal
+   */
   bool Compare(const size_t offset, const void* buffer, const size_t buffer_length) {
-    size_t chunk_number = offset / chunk_size_;
-    size_t chunk_offset = offset % chunk_size_;
+    size_t compare_offset = offset;
+    size_t buffer_offset = 0;
 
-    void* chunk_address = GetChunk(chunk_number);
-    size_t first_chunk_size = std::min(buffer_length, chunk_size_ - chunk_offset);
+    while (buffer_offset < buffer_length) {
+      const size_t chunk_number = compare_offset / chunk_size_;
+      const size_t chunk_offset = compare_offset % chunk_size_;
+      const size_t compare_size = std::min(buffer_length - buffer_offset, chunk_size_ - chunk_offset);
 
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic)
-    if (std::memcmp(static_cast<char*>(chunk_address) + chunk_offset, buffer, first_chunk_size) != 0) {
-      return false;
+      // NOLINTBEGIN(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+      if (std::memcmp(static_cast<const char*>(GetChunk(chunk_number)) + chunk_offset,
+                      static_cast<const char*>(buffer) + buffer_offset, compare_size) != 0) {
+        return false;
+      }
+      // NOLINTEND(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+
+      buffer_offset += compare_size;
+      compare_offset += compare_size;
     }
-
-    // no overflow and equal
-    if (buffer_length == first_chunk_size) {
-      return true;
-    }
-
-    // handle overflow
-    void* chunk_address_part2 = GetChunk(chunk_number + 1);
-
-    return (std::memcmp(static_cast<const char*>(chunk_address_part2),
-                        // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic)
-                        static_cast<const char*>(buffer) + first_chunk_size, buffer_length - first_chunk_size) == 0);
+    return true;
   }
 
   void Write(std::ostream& stream, const size_t end) const {
