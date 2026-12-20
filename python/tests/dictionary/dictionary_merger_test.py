@@ -10,7 +10,14 @@ import tempfile
 from os import path
 
 import pytest
-from keyvi.compiler import JsonDictionaryCompiler, JsonDictionaryMerger
+from keyvi.compiler import (
+    CompletionDictionaryMerger,
+    IntDictionaryMerger,
+    JsonDictionaryCompiler,
+    JsonDictionaryMerger,
+    KeyOnlyDictionaryMerger,
+    StringDictionaryMerger,
+)
 from keyvi.dictionary import Dictionary
 
 from keyvi import loading_strategy_types
@@ -89,3 +96,20 @@ def test_merge(merger):
 
     finally:
         shutil.rmtree(tmp_dir)
+
+
+@pytest.mark.parametrize(
+    "merger_class",
+    [
+        CompletionDictionaryMerger,
+        IntDictionaryMerger,
+        JsonDictionaryMerger,
+        KeyOnlyDictionaryMerger,
+        StringDictionaryMerger,
+    ],
+)
+def test_merge_error(merger_class, tmp_path):
+    # an error during the merge raises an exception, here the output can not be written
+    merger = merger_class()
+    with pytest.raises(ValueError, match="Failed to open stream"):
+        merger.merge(str(tmp_path / "missing" / "merged.kv"))
