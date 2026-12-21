@@ -58,7 +58,7 @@ struct ZstdMagiclessFrame {
    * name: the name of the compression for the error message
    */
   static size_t RemovePrefix(char* frame, const size_t length, const char* name) {
-    if (length < PREFIX_SIZE || std::memcmp(frame, Prefix().data(), PREFIX_SIZE) != 0) {
+    if (length < PREFIX_SIZE || std::memcmp(frame, Prefix().data(), PREFIX_SIZE) != 0) {  // GCOVR_EXCL_BR_LINE
       // GCOVR_EXCL_START
       throw std::runtime_error(std::string(name) + " compression failed: unexpected frame format");
       // GCOVR_EXCL_STOP

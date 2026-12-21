@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -207,6 +208,15 @@ BOOST_AUTO_TEST_CASE(ZstdMagicless) {
     const std::string with_magic = magic + magicless_stream;
     const decompress_func_t zstd_decompress = decompressor_by_code(ZSTD_COMPRESSION);
     BOOST_CHECK_EQUAL(input, zstd_decompress(with_magic.data(), with_magic.size()));
+  }
+
+  // a frame larger than the buffer kept per thread (incompressible data), then a small one
+  std::mt19937 random(42);  // NOLINT(cert-msc32-c,cert-msc51-cpp): reproducible
+  std::string large(2 * ZstdMagiclessFrame::MAX_RETAINED_FRAME_BUFFER_SIZE, '\0');
+  std::ranges::generate(large, [&random]() { return static_cast<char>(random()); });
+  for (const std::string& input : {large, std::string(1000, 'z')}) {
+    const std::string compressed = zstd_magicless->Compress(input);
+    BOOST_CHECK_EQUAL(input, zstd_magicless->Decompress(compressed.data(), compressed.size()));
   }
 
   // garbage input
