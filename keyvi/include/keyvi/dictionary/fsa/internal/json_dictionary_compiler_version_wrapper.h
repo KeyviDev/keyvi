@@ -73,10 +73,11 @@ inline std::string JsonFormatVersion(const fsa::internal::value_store_t type) {
   if (type == fsa::internal::value_store_t::JSON) {
     return "1";
   }
-  if (type == fsa::internal::value_store_t::JSON_V2) {
+  // callers pass JSON formats only
+  if (type == fsa::internal::value_store_t::JSON_V2) {  // GCOVR_EXCL_BR_LINE
     return "2";
   }
-  throw std::invalid_argument("not a JSON format: " + std::to_string(static_cast<int>(type)));
+  throw std::invalid_argument("not a JSON format: " + std::to_string(static_cast<int>(type)));  // GCOVR_EXCL_LINE
 }
 
 /**

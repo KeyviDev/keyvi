@@ -114,6 +114,8 @@ BOOST_AUTO_TEST_CASE(Name) {
   const ZstdDictCompressionStrategy strategy(dict);
   BOOST_CHECK_EQUAL("zstd_dict", strategy.name());
   BOOST_CHECK_EQUAL(4, strategy.GetFileVersionMin());
+  // frames are stored without the zstd magic number
+  BOOST_CHECK_EQUAL(std::string("\x28\xb5\x2f\xfd"), strategy.GetFramePrefix());
 }
 
 BOOST_AUTO_TEST_CASE(CompressWithAndWithoutCode) {

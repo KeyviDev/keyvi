@@ -121,8 +121,8 @@ struct ZstdDictCompressionStrategy final : public CompressionStrategy {
     // references the dictionary instead of copying it, only the decoding tables are allocated
     std::unique_ptr<ZSTD_DDict, decltype(&ZSTD_freeDDict)> ddict(ZSTD_createDDict_byReference(dictionary, size),
                                                                  &ZSTD_freeDDict);
-    if (!ddict) {
-      throw std::invalid_argument("invalid zstd dictionary");
+    if (!ddict) {                                              // GCOVR_EXCL_BR_LINE
+      throw std::invalid_argument("invalid zstd dictionary");  // GCOVR_EXCL_LINE
     }
     return ddict;
   }
