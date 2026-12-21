@@ -109,6 +109,14 @@ BOOST_AUTO_TEST_CASE(Errors) {
   few_samples.Add(large_sample.data(), large_sample.size());
   few_samples.Add(large_sample.data(), large_sample.size());
   BOOST_CHECK_THROW((void)few_samples.Train(), std::runtime_error);
+
+  // errors of zstd, e.g. a dictionary size below its minimum
+  ZstdDictionaryTrainer enough_samples;
+  for (size_t i = 0; i < 2000; ++i) {
+    const std::string sample = Sample(i);
+    enough_samples.Add(sample.data(), sample.size());
+  }
+  BOOST_CHECK_THROW((void)enough_samples.Train(100), std::runtime_error);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
