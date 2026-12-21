@@ -1,4 +1,4 @@
-FROM quay.io/pypa/musllinux_1_2_x86_64@sha256:3eb2e2af0b4746cdaeb1a12e40bbe9a92162c46453036133c40fb4e233baada2
+FROM quay.io/pypa/musllinux_1_2_x86_64@sha256:a62adf52e11a6fe6ae5e89dab77a417eab03c015f2cc78367b88ae5757f26ec9
 
 RUN \
     apk upgrade --no-cache && \
