@@ -38,6 +38,7 @@
 #include <string_view>
 #include <tuple>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <boost/algorithm/hex.hpp>
@@ -200,6 +201,42 @@ BOOST_AUTO_TEST_CASE(short_values_uncompressed) {
     BOOST_CHECK_EQUAL(long_value, reader->GetValueAsString(v));
     BOOST_CHECK_EQUAL(short_value_2, reader->GetValueAsString(w));
   }
+}
+
+BOOST_AUTO_TEST_CASE(no_minimization) {
+  JsonValueStore json_value_store(testing::ValueStoreParams({{COMPRESSION_KEY, "zstd"}, {MINIMIZATION_KEY, "false"}}));
+  bool no_minimization = false;
+  const std::string short_value = R"({"a":1})";
+  const std::string long_value = "{\"" + std::string(1000, 'a') + "\":42}";
+
+  // every value is stored, also duplicates
+  const uint64_t u = json_value_store.AddValue(short_value, &no_minimization);
+  BOOST_CHECK(no_minimization);
+  const uint64_t v = json_value_store.AddValue(long_value, &no_minimization);
+  const uint64_t w = json_value_store.AddValue(short_value, &no_minimization);
+  const uint64_t x = json_value_store.AddValue(long_value, &no_minimization);
+  BOOST_CHECK_LT(u, v);
+  BOOST_CHECK_LT(v, w);
+  BOOST_CHECK_LT(w, x);
+
+  ValueStoreFile file = ValueStoreFile::Write(&json_value_store);
+  const auto reader = file.OpenReader();
+  BOOST_CHECK_EQUAL(short_value, reader->GetValueAsString(u));
+  BOOST_CHECK_EQUAL(long_value, reader->GetValueAsString(v));
+  BOOST_CHECK_EQUAL(short_value, reader->GetValueAsString(w));
+  BOOST_CHECK_EQUAL(long_value, reader->GetValueAsString(x));
+}
+
+BOOST_AUTO_TEST_CASE(value_as_attribute) {
+  const std::string value = "{\"" + std::string(1000, 'a') + "\":42}";
+  const testing::TempDictionary dictionary = CompileV2("zstd", {{"key", value}});
+  const Dictionary d(dictionary.GetFileName());
+  const match_t m = d["key"];
+
+  // like v1: the raw value
+  const auto& attribute = std::get<std::string>(m->GetAttribute("value"));
+  BOOST_CHECK_EQUAL(m->GetRawValueAsString(), attribute);
+  BOOST_CHECK_EQUAL(value, keyvi::util::DecodeJsonValue(attribute.data(), attribute.size()));
 }
 
 BOOST_AUTO_TEST_CASE(merge_requires_same_compression) {

@@ -89,6 +89,27 @@ BOOST_AUTO_TEST_CASE(CompilerFormat) {
   }
 }
 
+BOOST_AUTO_TEST_CASE(CompilerWriteToStream) {
+  for (const auto& [version, expected_type] :
+       std::vector<std::pair<std::string, value_store_t>>{{"1", value_store_t::JSON}, {"2", value_store_t::JSON_V2}}) {
+    JsonDictionaryCompiler compiler({{"value_store_version", version}});
+    compiler.Add("a", R"({"x":1})");
+    compiler.Compile();
+    const std::string filename = testing::UniqueTempPath();
+    {
+      std::ofstream out(filename, std::ios::binary);
+      compiler.Write(out);
+    }
+
+    BOOST_CHECK(ValueStoreType(filename) == expected_type);
+    {
+      const Dictionary d(filename);
+      BOOST_CHECK_EQUAL(R"({"x":1})", d["a"]->GetValueAsString());
+    }
+    std::filesystem::remove(filename);
+  }
+}
+
 BOOST_AUTO_TEST_CASE(CompilerUnknownFormat) {
   BOOST_CHECK_EXCEPTION(
       JsonDictionaryCompiler({{"value_store_version", "3"}}), std::invalid_argument,
@@ -174,6 +195,21 @@ BOOST_AUTO_TEST_CASE(MergerFormatFromInputs) {
       BOOST_CHECK_EQUAL("3", d["b"]->GetValueAsString());
       BOOST_CHECK_EQUAL("4", d["c"]->GetValueAsString());
     }
+    std::filesystem::remove(merged);
+  }
+}
+
+BOOST_AUTO_TEST_CASE(MergerManifestAfterAdd) {
+  for (const std::string version : {"1", "2"}) {
+    const testing::TempDictionary input = Compile({{"value_store_version", version}}, {{"a", "1"}});
+
+    JsonDictionaryMerger merger;
+    merger.Add(input.GetFileName());
+    merger.SetManifest("manifest");
+    const std::string merged = testing::UniqueTempPath();
+    merger.Merge(merged);
+
+    BOOST_CHECK_EQUAL("manifest", DictionaryProperties::FromFile(merged).GetManifest());
     std::filesystem::remove(merged);
   }
 }

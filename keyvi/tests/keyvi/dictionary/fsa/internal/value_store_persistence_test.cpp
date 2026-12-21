@@ -78,6 +78,9 @@ void CheckCompare() {
           BOOST_CHECK(!(other == RawPointer<>(offset, other.GetHashcode(), size)));
           const auto shorter = MakeCompare<FLAGGED>(value, size - 1, flag, &persistence);
           BOOST_CHECK(!(shorter == RawPointer<>(offset, shorter.GetHashcode(), size)));
+          // much shorter: for the long value the stored length is unknown and the new value is shorter than that
+          const auto half = MakeCompare<FLAGGED>(value, size / 2, flag, &persistence);
+          BOOST_CHECK(!(half == RawPointer<>(offset, half.GetHashcode(), size)));
         }
       }
     }
