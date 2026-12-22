@@ -33,6 +33,7 @@
 
 #include "keyvi/dictionary/dictionary_merger.h"
 #include "keyvi/dictionary/dictionary_properties.h"
+#include "keyvi/dictionary/fsa/internal/constants.h"
 #include "keyvi/dictionary/fsa/internal/json_dictionary_compiler_version_wrapper.h"
 #include "keyvi/dictionary/fsa/internal/v1/json_value_store.h"  // NOLINT(misc-include-cleaner): ValueStoreComponents
 #include "keyvi/dictionary/fsa/internal/v2/json_value_store.h"  // NOLINT(misc-include-cleaner): ValueStoreComponents
@@ -56,7 +57,9 @@ class JsonDictionaryMergerVersionWrapper final {
   void Add(const std::string& filename) {
     const fsa::internal::value_store_t type = DictionaryProperties::FromFile(filename).GetValueStoreType();
     if (!value_store_type_) {
-      Create(type);
+      if (!Create(type)) {
+        throw std::invalid_argument(filename + ": " + FormatDescription(type));
+      }
       try {
         merger_.Visit([&filename](auto& merger) { merger.Add(filename); });
       } catch (...) {
@@ -68,7 +71,8 @@ class JsonDictionaryMergerVersionWrapper final {
       return;
     }
     if (type != *value_store_type_) {
-      throw std::invalid_argument("Dictionaries must have the same type.");
+      throw std::invalid_argument("all inputs must be JSON dictionaries of the same format, " + filename + ": " +
+                                  FormatDescription(type) + ", expected " + FormatDescription(*value_store_type_));
     }
     merger_.Visit([&filename](auto& merger) { merger.Add(filename); });
   }
@@ -121,14 +125,24 @@ class JsonDictionaryMergerVersionWrapper final {
   JsonFormatVariant<DictionaryMerger> merger_;
   MergeStats no_stats_;
 
-  void Create(const fsa::internal::value_store_t type) {
+  /** creates the merger for the given format, false if it is not a JSON format */
+  bool Create(const fsa::internal::value_store_t type) {
     if (!merger_.Emplace(type, params_)) {
-      throw std::invalid_argument("Dictionaries must have the same type.");
+      return false;
     }
     value_store_type_ = type;
     if (manifest_) {
       merger_.Visit([this](auto& merger) { merger.SetManifest(*manifest_); });
     }
+    return true;
+  }
+
+  /** the format for error messages */
+  static std::string FormatDescription(const fsa::internal::value_store_t type) {
+    if (type == fsa::internal::value_store_t::JSON || type == fsa::internal::value_store_t::JSON_V2) {
+      return std::string(VALUE_STORE_VERSION_KEY) + " " + JsonFormatVersion(type);
+    }
+    return "not a JSON dictionary";
   }
 
   void CreateIfNeeded() {

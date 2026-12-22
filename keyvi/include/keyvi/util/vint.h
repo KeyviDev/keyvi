@@ -256,6 +256,35 @@ inline const char* decodeVarIntString(const char* input, size_t* length_ptr) {
 }
 
 /**
+ * Get the 1st byte of a variable length integer with a flag (see encodeFlaggedVarInt): the flag (highest bit), the
+ * next byte flag and the lowest 6 bits of the value.
+ * @param value the integer
+ * @param flag the flag
+ * @return the 1st byte
+ */
+template <typename int_t = uint64_t>
+uint8_t getFlaggedVarIntFirstByte(const int_t value, const bool flag) {
+  auto first_byte = static_cast<uint8_t>(value & 63U);
+  if (flag) {
+    first_byte |= 128U;
+  }
+  if ((value >> 6U) != 0) {
+    first_byte |= 64U;
+  }
+  return first_byte;
+}
+
+/**
+ * Get required length of variable int with a flag (see encodeFlaggedVarInt).
+ * @param value the integer
+ * @return required size
+ */
+template <typename int_t = uint64_t>
+size_t getFlaggedVarIntLength(const int_t value) {
+  return (value >> 6U) != 0 ? 1 + getVarIntLength<int_t>(value >> 6U) : 1;
+}
+
+/**
  * Encode variable length integer with a flag: the 1st byte holds the flag (highest bit), the next byte flag and the
  * lowest 6 bits of the value, the remaining bits are encoded like encodeVarInt.
  * @param value the integer
@@ -265,18 +294,12 @@ inline const char* decodeVarIntString(const char* input, size_t* length_ptr) {
  */
 template <typename int_t = uint64_t, typename buffer_t>
 void encodeFlaggedVarInt(int_t value, const bool flag, buffer_t* output, size_t* written_bytes) {
-  auto first_byte = static_cast<uint8_t>(value & 63U);
-  if (flag) {
-    first_byte |= 128U;
-  }
+  output->push_back(getFlaggedVarIntFirstByte(value, flag));
   value >>= 6U;
   if (value == 0) {
-    output->push_back(first_byte);
     *written_bytes = 1;
     return;
   }
-  // |64: Set the next byte flag
-  output->push_back(static_cast<uint8_t>(first_byte | 64U));
   encodeVarInt(value, output, written_bytes);
   ++*written_bytes;
 }

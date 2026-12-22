@@ -59,6 +59,7 @@
 #include "keyvi/dictionary/fsa/internal/lru_generation_cache.h"
 #include "keyvi/dictionary/fsa/internal/memory_map_flags.h"
 #include "keyvi/dictionary/fsa/internal/memory_map_manager.h"
+#include "keyvi/dictionary/fsa/internal/v2/json_value_encoder.h"
 #include "keyvi/dictionary/fsa/internal/value_store_append_merge.h"
 #include "keyvi/dictionary/fsa/internal/value_store_persistence.h"
 #include "keyvi/dictionary/fsa/internal/value_store_properties.h"
@@ -66,7 +67,6 @@
 #include "keyvi/dictionary/loading_strategy.h"
 #include "keyvi/util/configuration.h"
 #include "keyvi/util/json_value.h"
-#include "keyvi/util/msgpack_util.h"
 #include "keyvi/util/serialization_utils.h"
 #include "keyvi/util/vint.h"
 #include "msgpack.hpp"
@@ -306,15 +306,9 @@ class JsonValueStoreMinimizationBase : public JsonValueStoreBase {
 class JsonValueStore final : public JsonValueStoreMinimizationBase {
  public:
   explicit JsonValueStore(const keyvi::util::parameters_t& parameters = keyvi::util::parameters_t())
-      : JsonValueStoreMinimizationBase(parameters) {
-    // NOLINTBEGIN(cppcoreguidelines-pro-bounds-array-to-pointer-decay,hicpp-no-array-decay)
+      : JsonValueStoreMinimizationBase(parameters), encoder_(parameters) {
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-array-to-pointer-decay,hicpp-no-array-decay)
     minimize_ = keyvi::util::mapGetBool(parameters, MINIMIZATION_KEY, true);
-    const auto float_mode = keyvi::util::mapGet<std::string>(parameters, SINGLE_PRECISION_FLOAT_KEY, {});
-    // NOLINTEND(cppcoreguidelines-pro-bounds-array-to-pointer-decay,hicpp-no-array-decay)
-
-    if (float_mode == "single") {
-      single_precision_float_ = true;
-    }
 
     CreateCompressor(parameters);
   }
@@ -327,8 +321,7 @@ class JsonValueStore final : public JsonValueStoreMinimizationBase {
    * the compression code prefix.
    */
   uint64_t AddValue(const value_t& value, bool* no_minimization) {
-    msgpack_buffer_.clear();
-    keyvi::util::JsonStringToMsgPack(value, &msgpack_buffer_, single_precision_float_);
+    encoder_.Encode(value, &msgpack_buffer_);
 
     bool uncompressed = true;
     const char* data = msgpack_buffer_.data();
@@ -381,7 +374,8 @@ class JsonValueStore final : public JsonValueStoreMinimizationBase {
  private:
   // the one and only compressor used for all values
   std::unique_ptr<compression::CompressionStrategy> compressor_;
-  bool single_precision_float_ = false;
+  // converts values to msgpack, shared with the JsonZstdDictionaryTrainer
+  JsonValueEncoder encoder_;
   bool minimize_ = true;
 
   compression::buffer_t string_buffer_;
@@ -537,24 +531,13 @@ class JsonValueStoreReader final : public IValueStoreReader {
   JsonValueStoreReader(boost::interprocess::file_mapping* file_mapping, const ValueStoreProperties& properties,
                        loading_strategy_types loading_strategy = loading_strategy_types::lazy)
       : IValueStoreReader(file_mapping, properties),
+        strings_region_(MapValues(file_mapping, properties, loading_strategy)),
+        strings_(static_cast<const char*>(strings_region_->get_address())),
         compression_algorithm_(compression::compression_algorithm_by_name(properties.GetCompression(), true)),
         compression_prefix_(compression::frame_prefix_by_code(compression_algorithm_)) {
     TRACE("JsonValueStoreReader construct");
 
     const size_t dictionary_size = CheckSpecializedProperties(properties);
-
-    const boost::interprocess::map_options_t map_options =
-        internal::MemoryMapFlags::ValuesGetMemoryMapOptions(loading_strategy);
-
-    strings_region_ = std::make_unique<boost::interprocess::mapped_region>(
-        *file_mapping, boost::interprocess::read_only,
-        static_cast<boost::interprocess::offset_t>(properties.GetOffset()), properties.GetSize(), nullptr, map_options);
-
-    const auto advise = internal::MemoryMapFlags::ValuesGetMemoryMapAdvices(loading_strategy);
-
-    strings_region_->advise(advise);
-
-    strings_ = static_cast<const char*>(strings_region_->get_address());
 
     // the compression dictionary (only for zstd_dict) is stored at the end of the payload, after the values
     if (dictionary_size > 0) {
@@ -690,6 +673,17 @@ class JsonValueStoreReader final : public IValueStoreReader {
   }
 
   [[nodiscard]] const char* GetValueStorePayload() const override { return strings_; }
+
+  static std::unique_ptr<boost::interprocess::mapped_region> MapValues(boost::interprocess::file_mapping* file_mapping,
+                                                                       const ValueStoreProperties& properties,
+                                                                       const loading_strategy_types loading_strategy) {
+    auto region = std::make_unique<boost::interprocess::mapped_region>(
+        *file_mapping, boost::interprocess::read_only,
+        static_cast<boost::interprocess::offset_t>(properties.GetOffset()), properties.GetSize(), nullptr,
+        internal::MemoryMapFlags::ValuesGetMemoryMapOptions(loading_strategy));
+    region->advise(internal::MemoryMapFlags::ValuesGetMemoryMapAdvices(loading_strategy));
+    return region;
+  }
 };
 
 }  // namespace keyvi::dictionary::fsa::internal::v2

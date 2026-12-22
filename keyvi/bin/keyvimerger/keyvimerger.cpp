@@ -23,18 +23,14 @@
  *      Author: hendrik
  */
 
-#include <algorithm>
 #include <cstddef>
 #include <exception>
-#include <functional>
 #include <iostream>
 #include <ostream>
 #include <stdexcept>
 #include <string>
-#include <utility>
 #include <vector>
 
-#include <boost/algorithm/string/split.hpp>
 #include <boost/filesystem/directory.hpp>
 #include <boost/filesystem/operations.hpp>
 #include <boost/program_options.hpp>
@@ -44,66 +40,23 @@
 #include <boost/program_options/variables_map.hpp>
 #include <boost/range/iterator_range_core.hpp>
 
-#include "keyvi/dictionary/dictionary_properties.h"
 #include "keyvi/dictionary/dictionary_types.h"
 #include "keyvi/dictionary/fsa/internal/constants.h"
-#include "keyvi/dictionary/fsa/internal/json_dictionary_compiler_version_wrapper.h"
-#include "keyvi/dictionary/fsa/internal/value_store_types.h"
 #include "keyvi/util/configuration.h"
 
 /** Extracts the parameters. */
 keyvi::util::parameters_t extract_parameters(const boost::program_options::variables_map& vm) {
   keyvi::util::parameters_t ret;
   for (const auto& v : vm["parameter"].as<std::vector<std::string>>()) {
-    std::vector<std::string> key_value;
-    boost::split(key_value, v, [](auto&& PH1) { return std::equal_to<char>()(std::forward<decltype(PH1)>(PH1), '='); });
-    if (key_value.size() == 2) {
-      ret[key_value[0]] = key_value[1];
-    } else {
+    // key=value, exactly one '='
+    const size_t separator = v.find('=');
+    if (separator == std::string::npos || v.find('=', separator + 1) != std::string::npos) {
       throw std::invalid_argument("Invalid value store parameter format: " + v);
     }
+    ret[v.substr(0, separator)] = v.substr(separator + 1);
   }
   return ret;
 }
-
-namespace {
-
-using keyvi::dictionary::fsa::internal::value_store_t;
-
-bool IsJsonFormat(const value_store_t type) {
-  return type == value_store_t::JSON || type == value_store_t::JSON_V2;
-}
-
-/** The JSON format of type for error messages. */
-std::string JsonFormatDescription(const value_store_t type) {
-  if (IsJsonFormat(type)) {
-    return std::string("JSON ") + VALUE_STORE_VERSION_KEY + " " +
-           keyvi::dictionary::fsa::internal::JsonFormatVersion(type);
-  }
-  return "not a JSON dictionary (value store type " + std::to_string(static_cast<int>(type)) + ")";
-}
-
-/** Checks that the inputs are JSON dictionaries of the same format, the error lists the format of every input. */
-void CheckJsonFormatOfInputs(const std::vector<std::string>& inputs) {
-  std::vector<value_store_t> types;
-  types.reserve(inputs.size());
-  for (const auto& input : inputs) {
-    types.push_back(keyvi::dictionary::DictionaryProperties::FromFile(input).GetValueStoreType());
-  }
-
-  const auto same_json_format = [&types](auto type) { return type == types[0] && IsJsonFormat(type); };
-  if (std::ranges::all_of(types, same_json_format)) {
-    return;
-  }
-
-  std::string message = "all inputs must be JSON dictionaries of the same format:";
-  for (size_t i = 0; i < inputs.size(); ++i) {
-    message += "\n  " + inputs[i] + ": " + JsonFormatDescription(types[i]);
-  }
-  throw std::invalid_argument(message);
-}
-
-}  // namespace
 
 int main(int argc, char** argv) try {
   std::vector<std::string> input_files;
@@ -128,13 +81,11 @@ int main(int argc, char** argv) try {
   p.add("input-file", -1);
 
   boost::program_options::variables_map vm;
-  boost::program_options::store(boost::program_options::command_line_parser(argc, argv).options(description).run(), vm);
-  boost::program_options::notify(vm);
-
-  // parse positional options
   boost::program_options::store(
       boost::program_options::command_line_parser(argc, argv).options(description).positional(p).run(), vm);
   boost::program_options::notify(vm);
+
+  // not contains(): MSVC links variables_map's std::map from the boost DLL, which does not export it
   if (vm.count("help") != 0U) {
     std::cout << description;
     return 0;
@@ -162,9 +113,6 @@ int main(int argc, char** argv) try {
     if (vm.count("memory-limit") != 0U) {
       params[MEMORY_LIMIT_KEY] = vm["memory-limit"].as<std::string>();
     }
-
-    // the merged dictionary has the format of the inputs (e.g. JSON or JSON_V2), all inputs must have the same format
-    CheckJsonFormatOfInputs(inputs);
 
     keyvi::dictionary::JsonDictionaryMerger jsonDictionaryMerger(params);
     for (const auto& f : inputs) {
