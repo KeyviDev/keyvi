@@ -67,7 +67,7 @@ class StringValueStoreBase {
   StringValueStoreBase& operator=(StringValueStoreBase const&) = delete;
   StringValueStoreBase(const StringValueStoreBase& that) = delete;
 
-  uint32_t GetWeightValue(value_t value) const { return 0; }
+  uint32_t GetWeightValue(const value_t& value) const { return 0; }
 
   uint32_t GetMergeWeight(uint64_t fsa_value) { return 0; }
 
@@ -161,7 +161,7 @@ class StringValueStore final : public StringValueStoreMinimizationBase {
     return pt;
   }
 
-  uint32_t GetWeightValue(value_t value) const { return 0; }
+  uint32_t GetWeightValue(const value_t& value) const { return 0; }
 
   void Write(std::ostream& stream) const {
     ValueStoreProperties properties(0, values_buffer_size_, number_of_values_, number_of_unique_values_, {});

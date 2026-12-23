@@ -112,7 +112,7 @@ class DictionaryCompiler final {
   DictionaryCompiler& operator=(DictionaryCompiler const&) = delete;
   DictionaryCompiler(const DictionaryCompiler& that) = delete;
 
-  void Add(const std::string& input_key, typename ValueStoreT::value_t value = ValueStoreT::no_value) {
+  void Add(const std::string& input_key, const typename ValueStoreT::value_t& value = ValueStoreT::no_value) {
     if (generator_) {
       throw compiler_exception("You're not supposed to add more data once compilation is done!");
     }
@@ -381,7 +381,7 @@ class DictionaryCompiler final {
    * @param value The Value
    * @return a handle that later needs to be passed to Add()
    */
-  fsa::ValueHandle RegisterValue(typename ValueStoreT::value_t value = ValueStoreT::no_value) {
+  fsa::ValueHandle RegisterValue(const typename ValueStoreT::value_t& value = ValueStoreT::no_value) {
     bool no_minimization = false;
     uint64_t value_idx = value_store_->AddValue(value, &no_minimization);
 

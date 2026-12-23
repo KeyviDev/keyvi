@@ -74,7 +74,7 @@ class JsonValueStoreBase {
   JsonValueStoreBase& operator=(JsonValueStoreBase const&) = delete;
   JsonValueStoreBase(const JsonValueStoreBase& that) = delete;
 
-  uint32_t GetWeightValue(value_t value) const { return 0; }
+  uint32_t GetWeightValue(const value_t& value) const { return 0; }
 
   uint32_t GetMergeWeight(uint64_t fsa_value) { return 0; }
 
