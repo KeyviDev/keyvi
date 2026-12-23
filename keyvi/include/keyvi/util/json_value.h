@@ -70,8 +70,8 @@ inline std::string DecodeJsonValue(const char* data, const size_t size) {
   return MsgpackToJson(decompressed.data(), decompressed.size());
 }
 
-inline void EncodeJsonValue(std::function<void(compression::buffer_t*, const char*, size_t)> long_compress,
-                            std::function<void(compression::buffer_t*, const char*, size_t)> short_compress,
+inline void EncodeJsonValue(const std::function<void(compression::buffer_t*, const char*, size_t)>& long_compress,
+                            const std::function<void(compression::buffer_t*, const char*, size_t)>& short_compress,
                             msgpack::sbuffer* msgpack_buffer, compression::buffer_t* buffer,
                             const std::string& raw_value, bool single_precision_float = false,
                             size_t compression_threshold = 32) {
