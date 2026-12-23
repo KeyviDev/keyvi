@@ -37,7 +37,7 @@ struct key_value_pair {
 
   key_value_pair(const KeyT& k, const ValueT& v) : key(k), value(v) {}
 
-  bool operator<(const key_value_pair& kv) const { return key < kv.key; }
+  bool operator<(const key_value_pair& other) const { return key < other.key; }
 
   bool operator==(const key_value_pair& other) const {
     if (key != other.key) {
