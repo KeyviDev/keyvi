@@ -27,8 +27,8 @@
 
 #include <algorithm>
 #include <functional>
+#include <iterator>
 #include <string>
-#include <utility>
 #include <vector>
 
 #ifdef _MSC_VER
@@ -100,7 +100,7 @@ class DictionaryIndexCompiler final {
   DictionaryIndexCompiler& operator=(DictionaryIndexCompiler const&) = delete;
   DictionaryIndexCompiler(const DictionaryIndexCompiler& that) = delete;
 
-  void Add(const std::string& input_key, typename ValueStoreT::value_t value = ValueStoreT::no_value) {
+  void Add(const std::string& input_key, const typename ValueStoreT::value_t& value = ValueStoreT::no_value) {
     if (generator_) {
       throw compiler_exception("You're not supposed to add more data once compilation is done!");
     }
@@ -141,36 +141,24 @@ class DictionaryIndexCompiler final {
     // special mode for stable (incremental) inserts, in this case we have
     // to respect the order and take
     // the last value if keys are equal
-    if (key_values_.size() > 0) {
-      auto key_values_it = key_values_.begin();
-      key_value_t last_key_value = *key_values_it++;
+    for (auto it = key_values_.cbegin(); it != key_values_.cend(); ++it) {
+      const auto next = std::next(it);
 
-      while (key_values_it != key_values_.end()) {
-        key_value_t key_value = *key_values_it++;
-
-        // dedup with last one wins
-        if (last_key_value.key == key_value.key) {
-          last_key_value = key_value;
-          continue;
-        }
-
-        if (!last_key_value.value.deleted_) {
-          TRACE("adding to generator: %s", last_key_value.key.c_str());
-          generator_->Add(std::move(last_key_value.key), last_key_value.value);
-        } else {
-          TRACE("skipping deleted key: %s", last_key_value.key.c_str());
-        }
-
-        last_key_value = key_value;
+      // dedup with last one wins
+      if (next != key_values_.cend() && it->key == next->key) {
+        continue;
       }
 
-      // add the last one
-      TRACE("adding to generator: %s", last_key_value.key.c_str());
-      if (!last_key_value.value.deleted_) {
-        generator_->Add(std::move(last_key_value.key), last_key_value.value);
+      if (it->value.deleted_) {
+        TRACE("skipping deleted key: %s", it->key.c_str());
+        continue;
       }
-      key_values_.clear();
+
+      TRACE("adding to generator: %s", it->key.c_str());
+      generator_->Add(it->key, it->value);
     }
+    key_values_.clear();
+
     generator_->CloseFeeding();
     generator_->SetManifest(manifest_);
   }
@@ -235,7 +223,7 @@ class DictionaryIndexCompiler final {
    * @param value The Value
    * @return a handle that later needs to be passed to Add()
    */
-  fsa::ValueHandle RegisterValue(typename ValueStoreT::value_t value = ValueStoreT::no_value) {
+  fsa::ValueHandle RegisterValue(const typename ValueStoreT::value_t& value = ValueStoreT::no_value) {
     bool no_minimization = false;
     uint64_t value_idx = value_store_->AddValue(value, &no_minimization);
 

@@ -65,7 +65,7 @@ class SecondaryKeyDictionaryCompiler final {
   SecondaryKeyDictionaryCompiler(const SecondaryKeyDictionaryCompiler& that) = delete;
 
   void Add(const std::string& input_key, const std::map<std::string, std::string>& meta,
-           typename ValueStoreT::value_t value = ValueStoreT::no_value) {
+           const typename ValueStoreT::value_t& value = ValueStoreT::no_value) {
     std::ostringstream key_buffer;
 
     TRACE("add %s", input_key.c_str());
