@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -59,7 +60,8 @@ BOOST_AUTO_TEST_CASE(CompressWithAndWithoutCode) {
   for (const auto& algorithm :
        {NO_COMPRESSION, ZLIB_COMPRESSION, SNAPPY_COMPRESSION, ZSTD_COMPRESSION, ZLIB_DEFLATE, ZSTD_MAGICLESS}) {
     CompressionStrategy* const strategy = cached_compression_strategy_by_code(algorithm);
-    BOOST_CHECK_EQUAL(algorithm, compression_algorithm_by_name(strategy->name()));
+    BOOST_CHECK_EQUAL(algorithm, compression_algorithm_by_name(
+                                     strategy->name(), algorithm == ZLIB_DEFLATE || algorithm == ZSTD_MAGICLESS));
 
     for (const auto& input : inputs) {
       const std::string with_code = strategy->CompressWithCode(input);
@@ -92,6 +94,21 @@ BOOST_AUTO_TEST_CASE(CompressionAlgorithmByName) {
   BOOST_CHECK_EQUAL(NO_COMPRESSION, compression_algorithm_by_name(""));
   BOOST_CHECK_EQUAL(ZSTD_DICT_COMPRESSION, compression_algorithm_by_name("zstd_dict"));
   BOOST_CHECK_THROW(compression_algorithm_by_name("lz4"), std::invalid_argument);
+
+  // frameless: zlib is raw deflate, zstd without magic number, the others are the same
+  BOOST_CHECK_EQUAL(ZLIB_COMPRESSION, compression_algorithm_by_name("zlib"));
+  BOOST_CHECK_EQUAL(ZLIB_DEFLATE, compression_algorithm_by_name("zlib", true));
+  BOOST_CHECK_EQUAL(ZSTD_COMPRESSION, compression_algorithm_by_name("zstd"));
+  BOOST_CHECK_EQUAL(ZSTD_MAGICLESS, compression_algorithm_by_name("zstd", true));
+  BOOST_CHECK_EQUAL(NO_COMPRESSION, compression_algorithm_by_name("raw", true));
+  BOOST_CHECK_EQUAL(SNAPPY_COMPRESSION, compression_algorithm_by_name("snappy", true));
+  BOOST_CHECK_EQUAL(ZSTD_DICT_COMPRESSION, compression_algorithm_by_name("zstd_dict", true));
+
+  // there are no names for the frameless formats
+  for (const bool frameless : {false, true}) {
+    BOOST_CHECK_THROW(compression_algorithm_by_name("zlib_deflate", frameless), std::invalid_argument);
+    BOOST_CHECK_THROW(compression_algorithm_by_name("zstd_magicless", frameless), std::invalid_argument);
+  }
   const std::string zstd_dict_value(1, static_cast<char>(ZSTD_DICT_COMPRESSION));
   BOOST_CHECK_THROW(decompress(zstd_dict_value.data(), zstd_dict_value.size()), std::invalid_argument);
   BOOST_CHECK_THROW(decompress("", 0), std::invalid_argument);
@@ -109,12 +126,16 @@ BOOST_AUTO_TEST_CASE(SnappyCorruptInput) {
 BOOST_AUTO_TEST_CASE(ZlibDeflate) {
   CompressionStrategy* const zlib = cached_compression_strategy_by_code(ZLIB_COMPRESSION);
   CompressionStrategy* const zlib_deflate = cached_compression_strategy_by_code(ZLIB_DEFLATE);
-  BOOST_CHECK_EQUAL("zlib_deflate", zlib_deflate->name());
-  BOOST_CHECK_EQUAL(ZLIB_DEFLATE, compression_algorithm_by_name("zlib_deflate"));
+  BOOST_CHECK_EQUAL("zlib", zlib_deflate->name());
   BOOST_CHECK_EQUAL(4, zlib_deflate->GetFileVersionMin());
   BOOST_CHECK_EQUAL(2, zlib->GetFileVersionMin());
 
-  // not selectable by name
+  // no name of its own, selected as frameless zlib
+  for (const std::string name : {"zlib", "zip", "z", "ZLIB"}) {
+    BOOST_CHECK_EQUAL(ZLIB_DEFLATE,
+                      compression_strategy_t(compression_strategy(name, true))->GetCompressionAlgorithm());
+    BOOST_CHECK_EQUAL(ZLIB_COMPRESSION, compression_strategy_t(compression_strategy(name))->GetCompressionAlgorithm());
+  }
   BOOST_CHECK_THROW(compression_strategy_t(compression_strategy("zlib_deflate")), std::invalid_argument);
   BOOST_CHECK_THROW(compression_strategy_t(compression_strategy("deflate")), std::invalid_argument);
 
@@ -127,20 +148,53 @@ BOOST_AUTO_TEST_CASE(ZlibDeflate) {
   }
 }
 
+BOOST_AUTO_TEST_CASE(ZstdDictByName) {
+  // any content is a valid (raw content) zstd dictionary
+  const std::string dictionary = std::string(100, 'x') + "the quick brown fox jumps over the lazy dog";
+  for (const std::string name : {"zstd_dict", "ZSTD_DICT"}) {
+    const compression_strategy_t zstd_dict(compression_strategy(name, true, dictionary));
+    BOOST_CHECK_EQUAL(ZSTD_DICT_COMPRESSION, zstd_dict->GetCompressionAlgorithm());
+    BOOST_CHECK_EQUAL("zstd_dict", zstd_dict->name());
+    const std::string input = "the quick brown fox jumps over the lazy dog";
+    const std::string compressed = zstd_dict->Compress(input);
+    BOOST_CHECK_EQUAL(input, zstd_dict->Decompress(compressed.data(), compressed.size()));
+  }
+
+  // requires the dictionary
+  BOOST_CHECK_THROW(compression_strategy_t(compression_strategy("zstd_dict", true)), std::invalid_argument);
+  // only frameless
+  BOOST_CHECK_THROW(compression_strategy_t(compression_strategy("zstd_dict", false, dictionary)),
+                    std::invalid_argument);
+  // ignored by the other compressions
+  BOOST_CHECK_EQUAL(ZSTD_MAGICLESS,
+                    compression_strategy_t(compression_strategy("zstd", true, dictionary))->GetCompressionAlgorithm());
+}
+
 BOOST_AUTO_TEST_CASE(ZstdMagicless) {
   CompressionStrategy* const zstd = cached_compression_strategy_by_code(ZSTD_COMPRESSION);
   CompressionStrategy* const zstd_magicless = cached_compression_strategy_by_code(ZSTD_MAGICLESS);
-  BOOST_CHECK_EQUAL("zstd_magicless", zstd_magicless->name());
-  BOOST_CHECK_EQUAL(ZSTD_MAGICLESS, compression_algorithm_by_name("zstd_magicless"));
+  BOOST_CHECK_EQUAL("zstd", zstd_magicless->name());
   BOOST_CHECK_EQUAL(4, zstd_magicless->GetFileVersionMin());
 
-  // not selectable by name
+  // no name of its own, selected as frameless zstd
+  BOOST_CHECK_EQUAL(ZSTD_MAGICLESS,
+                    compression_strategy_t(compression_strategy("zstd", true))->GetCompressionAlgorithm());
+  BOOST_CHECK_EQUAL(ZSTD_COMPRESSION, compression_strategy_t(compression_strategy("zstd"))->GetCompressionAlgorithm());
   BOOST_CHECK_THROW(compression_strategy_t(compression_strategy("zstd_magicless")), std::invalid_argument);
 
   const std::string magic = "\x28\xb5\x2f\xfd";
   BOOST_CHECK_EQUAL(magic, zstd_magicless->GetFramePrefix());
   BOOST_CHECK(zstd->GetFramePrefix().empty());
   BOOST_CHECK(cached_compression_strategy_by_code(ZLIB_DEFLATE)->GetFramePrefix().empty());
+
+  // by code, the same as the prefix of the strategies
+  for (const auto algorithm :
+       {NO_COMPRESSION, ZLIB_COMPRESSION, ZLIB_DEFLATE, SNAPPY_COMPRESSION, ZSTD_COMPRESSION, ZSTD_MAGICLESS}) {
+    BOOST_CHECK_EQUAL(cached_compression_strategy_by_code(algorithm)->GetFramePrefix(),
+                      frame_prefix_by_code(algorithm));
+  }
+  BOOST_CHECK_EQUAL(magic, frame_prefix_by_code(ZSTD_MAGICLESS));
+  BOOST_CHECK_EQUAL(magic, frame_prefix_by_code(ZSTD_DICT_COMPRESSION));
   for (const std::string& input : {std::string(), std::string("a"), std::string(100000, 'x'),
                                    std::string("the quick brown fox jumps over the lazy dog")}) {
     const std::string zstd_stream = zstd->Compress(input);
@@ -156,50 +210,32 @@ BOOST_AUTO_TEST_CASE(ZstdMagicless) {
     BOOST_CHECK_EQUAL(input, zstd_decompress(with_magic.data(), with_magic.size()));
   }
 
+  // a frame larger than the buffer kept per thread (incompressible data), then a small one
+  std::mt19937 random(42);  // NOLINT(cert-msc32-c,cert-msc51-cpp): reproducible
+  std::string large(2 * ZstdMagiclessFrame::MAX_RETAINED_FRAME_BUFFER_SIZE, '\0');
+  std::ranges::generate(large, [&random]() { return static_cast<char>(random()); });
+  for (const std::string& input : {large, std::string(1000, 'z')}) {
+    const std::string compressed = zstd_magicless->Compress(input);
+    BOOST_CHECK_EQUAL(input, zstd_magicless->Decompress(compressed.data(), compressed.size()));
+  }
+
   // garbage input
   BOOST_CHECK_THROW(decompressor_by_code(ZSTD_MAGICLESS)("", 0), std::runtime_error);
   const std::string truncated = zstd_magicless->Compress(std::string(1000, 'y')).substr(0, 6);
   BOOST_CHECK_THROW(decompressor_by_code(ZSTD_MAGICLESS)(truncated.data(), truncated.size()), std::runtime_error);
 }
 
-BOOST_AUTO_TEST_CASE(ZstdDecompressWithPrefix) {
-  CompressionStrategy* const zstd = cached_compression_strategy_by_code(ZSTD_COMPRESSION);
-  for (const std::string& input : {std::string(), std::string("a"), std::string(100000, 'x'),
-                                   std::string("the quick brown fox jumps over the lazy dog")}) {
-    const std::string frame = zstd->Compress(input);
-
-    // any split works, the prefix can be longer or shorter than the magic number
-    for (size_t split = 0; split <= std::min<size_t>(9, frame.size()); ++split) {
-      const std::string prefix = frame.substr(0, split);
-      const std::string data = frame.substr(split);
-      BOOST_CHECK_EQUAL(input, ZstdCompressionStrategy::DoDecompressWithPrefix(prefix, data.data(), data.size()));
-    }
-  }
-
-  const std::string frame = zstd->Compress(std::string(1000, 'y') + "z");
-  const std::string prefix = frame.substr(0, 4);
-  const std::string body = frame.substr(4);
-  // truncated
-  BOOST_CHECK_THROW(ZstdCompressionStrategy::DoDecompressWithPrefix(prefix, body.data(), body.size() - 1),
-                    std::runtime_error);
-  // wrong prefix
-  BOOST_CHECK_THROW(ZstdCompressionStrategy::DoDecompressWithPrefix("abcd", body.data(), body.size()),
-                    std::runtime_error);
-  // garbage
-  BOOST_CHECK_THROW(ZstdCompressionStrategy::DoDecompressWithPrefix(prefix, "", 0), std::runtime_error);
-}
-
-BOOST_AUTO_TEST_CASE(ZstdDecompressWithPrefixLargeFrame) {
+BOOST_AUTO_TEST_CASE(ZstdMagiclessLargeFrame) {
   // a frame larger than the buffer kept per thread, the buffer is released and allocated again
   std::string large;
   uint32_t state = 42;
-  for (size_t i = 0; i < 2 * ZstdCompressionStrategy::MAX_RETAINED_FRAME_BUFFER_SIZE; ++i) {
+  for (size_t i = 0; i < 2 * ZstdMagiclessFrame::MAX_RETAINED_FRAME_BUFFER_SIZE; ++i) {
     state = (state * 1664525U) + 1013904223U;  // incompressible
     large.push_back(static_cast<char>(state >> 24U));
   }
   CompressionStrategy* const zstd_magicless = cached_compression_strategy_by_code(ZSTD_MAGICLESS);
   const std::string compressed_large = zstd_magicless->Compress(large);
-  BOOST_REQUIRE(compressed_large.size() > ZstdCompressionStrategy::MAX_RETAINED_FRAME_BUFFER_SIZE);
+  BOOST_REQUIRE(compressed_large.size() > ZstdMagiclessFrame::MAX_RETAINED_FRAME_BUFFER_SIZE);
   const std::string compressed_small = zstd_magicless->Compress("small");
 
   for (int i = 0; i < 2; ++i) {
