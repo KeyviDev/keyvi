@@ -57,9 +57,9 @@ class ActiveObject final {
         }
 
         // run only if flush interval has passed
-        auto tp = std::chrono::steady_clock::now();
-        if (tp > scheduled_task_next_run_) {
-          scheduled_task_next_run_ = tp + flush_interval_;
+        auto now = std::chrono::steady_clock::now();
+        if (now > scheduled_task_next_run_) {
+          scheduled_task_next_run_ = now + flush_interval_;
           TRACE("run scheduled task");
           scheduled_task_();
         }

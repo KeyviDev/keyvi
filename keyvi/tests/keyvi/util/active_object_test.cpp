@@ -50,7 +50,7 @@ BOOST_AUTO_TEST_CASE(scheduledtasktimingemptyqueue) {
 
   const auto start_time = std::chrono::steady_clock::now();
   {
-    ActiveObject<std::ostringstream> wrapped_stream(&string_stream, [&calls] { ++calls; }, interval);
+    const ActiveObject<std::ostringstream> wrapped_stream(&string_stream, [&calls] { ++calls; }, interval);
     while (calls < kExpectedCalls && std::chrono::steady_clock::now() - start_time < kTimeout) {
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
