@@ -115,7 +115,7 @@ Similarly with python, on the `Dictionary` object `d` the call `d.statistics()` 
 
 ## Lookup and extraction
 
-Go to the [lookup examples](https://github.com/KeyviDev/keyvi/tree/master/python/examples/lookup).
+Go to the [lookup examples](https://github.com/KeyviDev/keyvi/tree/master/python-pybind/examples/lookup).
 
 Compile `cities.tsv` and run the tester:
 
@@ -147,7 +147,7 @@ With sharding (for distributed data indexes):
 
 ## Completion
 
-Go to the [completion examples](https://github.com/KeyviDev/keyvi/tree/master/python/examples/completion).
+Go to the [completion examples](https://github.com/KeyviDev/keyvi/tree/master/python-pybind/examples/completion).
 
 ### Prefix completion
 
@@ -199,7 +199,7 @@ Check questions:
 
 ## Normalization
 
-Go to the [normalization examples](https://github.com/KeyviDev/keyvi/tree/master/python/examples/normalization).
+Go to the [normalization examples](https://github.com/KeyviDev/keyvi/tree/master/python-pybind/examples/normalization).
 
 Compile with:
 
