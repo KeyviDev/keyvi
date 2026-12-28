@@ -8,7 +8,7 @@ import sys
 from keyvi.compiler import JsonDictionaryCompiler
 
 root = os.path.dirname(os.path.abspath(__file__))
-sys.path.append(os.path.join(root, "../../../python-pybind/tests"))
+sys.path.append(os.path.join(root, "../../tests"))
 
 from test_tools import tmp_dictionary
 
