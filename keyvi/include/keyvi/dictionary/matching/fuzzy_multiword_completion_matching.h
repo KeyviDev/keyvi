@@ -104,9 +104,9 @@ class FuzzyMultiwordCompletionMatching final {
     size_t utf8_depth = 0;
     // match exact
     while (state != 0 && depth < minimum_exact_prefix) {
-      const size_t code_point_length = util::Utf8Utils::GetCharLength(query[utf8_depth]);
+      const size_t code_point_length = util::Utf8Utils::GetCharLength(query_bow[utf8_depth]);
       for (size_t i = 0; i < code_point_length; ++i, ++utf8_depth) {
-        state = fsa->TryWalkTransition(state, query[utf8_depth]);
+        state = fsa->TryWalkTransition(state, query_bow[utf8_depth]);
         if (0 == state) {
           break;
         }
@@ -123,19 +123,26 @@ class FuzzyMultiwordCompletionMatching final {
 
     std::unique_ptr<innerTraverserType> traverser = std::make_unique<innerTraverserType>(fsa, state);
 
+    // tokens completed by the exact prefix are not seen by the traverser
+    const size_t prefix_token_boundaries =
+        std::count(codepoints.begin(), codepoints.begin() + minimum_exact_prefix, 0x20);
+
     match_t first_match;
     if (depth == utf8_query_length && fsa->IsFinalState(state)) {
-      TRACE("first_match %d %s", utf8_query_length, query);
-      first_match = std::make_shared<Match>(0, utf8_query_length, query, 0, fsa, fsa->GetStateValue(state));
+      TRACE("first_match %d %s", utf8_query_length, query_bow.c_str());
+      first_match = std::make_shared<Match>(0, utf8_query_length, query_bow, 0, fsa, fsa->GetStateValue(state));
     }
 
     return FuzzyMultiwordCompletionMatching(std::move(traverser), std::move(first_match), std::move(metric),
-                                            max_edit_distance, minimum_exact_prefix, number_of_tokens,
-                                            multiword_separator);
+                                            max_edit_distance, minimum_exact_prefix,
+                                            number_of_tokens - prefix_token_boundaries, multiword_separator);
   }
 
   /**
    * Create a fuzzy multiword completer from multiple Fsas
+   *
+   * Requires a traverser type that supports multiple Fsas, e.g.
+   * fsa::CodePointStateTraverser<fsa::ZipStateTraverser<fsa::WeightedStateTraverser>>
    *
    * @param fsas a vector of fsas
    * @param query the query
@@ -149,7 +156,11 @@ class FuzzyMultiwordCompletionMatching final {
 
     std::vector<uint32_t> codepoints;
     utf8::unchecked::utf8to32(query_bow.begin(), query_bow.end(), back_inserter(codepoints));
-    const size_t query_length = codepoints.size();
+    const size_t utf8_query_length = codepoints.size();
+
+    if (utf8_query_length < minimum_exact_prefix) {
+      return FuzzyMultiwordCompletionMatching();
+    }
 
     std::unique_ptr<stringdistance::LevenshteinCompletion> metric =
         std::make_unique<stringdistance::LevenshteinCompletion>(codepoints, 20, max_edit_distance);
@@ -159,12 +170,13 @@ class FuzzyMultiwordCompletionMatching final {
     // match the exact prefix on all fsas
     for (const fsa::automata_t& fsa : fsas) {
       uint64_t state = fsa->GetStartState();
-      size_t depth, utf8_depth = 0;
+      size_t depth = 0;
+      size_t utf8_depth = 0;
 
       while (state != 0 && depth < minimum_exact_prefix) {
-        const size_t code_point_length = util::Utf8Utils::GetCharLength(query[utf8_depth]);
+        const size_t code_point_length = util::Utf8Utils::GetCharLength(query_bow[utf8_depth]);
         for (size_t i = 0; i < code_point_length; ++i, ++utf8_depth) {
-          state = fsa->TryWalkTransition(state, query[utf8_depth]);
+          state = fsa->TryWalkTransition(state, query_bow[utf8_depth]);
           if (0 == state) {
             break;
           }
@@ -186,20 +198,28 @@ class FuzzyMultiwordCompletionMatching final {
       metric->Put(codepoints[utf8_depth], utf8_depth);
     }
 
+    // tokens completed by the exact prefix are not seen by the traverser
+    const size_t prefix_token_boundaries =
+        std::count(codepoints.begin(), codepoints.begin() + minimum_exact_prefix, 0x20);
+
     match_t first_match;
     // check for a match given the exact prefix
-    for (const auto& fsa_state : fsa_start_state_pairs) {
-      if (fsa_state.first->IsFinalState(fsa_state.second)) {
-        first_match = std::make_shared<Match>(0, query_length, query, 0, fsa_state.first,
-                                              fsa_state.first->GetStateValue(fsa_state.second));
-        break;
+    if (minimum_exact_prefix == utf8_query_length) {
+      for (const auto& fsa_state : fsa_start_state_pairs) {
+        if (fsa_state.first->IsFinalState(fsa_state.second)) {
+          first_match = std::make_shared<Match>(0, utf8_query_length, query_bow, 0, fsa_state.first,
+                                                fsa_state.first->GetStateValue(fsa_state.second));
+          break;
+        }
       }
     }
 
-    std::unique_ptr<innerTraverserType> traverser = std::make_unique<innerTraverserType>(fsa_start_state_pairs);
+    std::unique_ptr<innerTraverserType> traverser = std::make_unique<innerTraverserType>(
+        typename innerTraverserType::inner_traverser_t(fsa_start_state_pairs, false));
 
     return FuzzyMultiwordCompletionMatching(std::move(traverser), std::move(first_match), std::move(metric),
-                                            minimum_exact_prefix, number_of_tokens, multiword_separator);
+                                            max_edit_distance, minimum_exact_prefix,
+                                            number_of_tokens - prefix_token_boundaries, multiword_separator);
   }
 
   match_t& FirstMatch() { return first_match_; }
