@@ -23,6 +23,7 @@
  *      Author: hendrik
  */
 
+#include <atomic>
 #include <chrono>  //NOLINT
 #include <sstream>
 #include <thread>  //NOLINT
@@ -36,58 +37,63 @@ namespace util {
 
 BOOST_AUTO_TEST_SUITE(ActiveObjectTests)
 
-void ScheduledTask(size_t* calls) {
-  ++*calls;
-}
+// The number of calls in a fixed time window depends on the scheduler and the timer resolution (~15.6ms on windows),
+// therefore wait for a number of calls and check that they did not happen too early.
+constexpr size_t kExpectedCalls = 5;
+constexpr std::chrono::seconds kTimeout(10);
 
 BOOST_AUTO_TEST_CASE(scheduledtasktimingemptyqueue) {
-#if defined(OS_MACOSX)
-  // skip this test on osx to avoid failures on travis CI
-  return;
-#endif
+  const std::chrono::milliseconds interval(20);
   std::ostringstream string_stream;
-  std::chrono::system_clock::time_point last_call;
-  size_t calls = 0;
+  std::atomic<size_t> calls{0};
+  size_t calls_before_shutdown = 0;
 
+  const auto start_time = std::chrono::steady_clock::now();
   {
-    ActiveObject<std::ostringstream> wrapped_stream(&string_stream, std::bind(ScheduledTask, &calls),
-                                                    std::chrono::milliseconds(20));
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    ActiveObject<std::ostringstream> wrapped_stream(&string_stream, [&calls] { ++calls; }, interval);
+    while (calls < kExpectedCalls && std::chrono::steady_clock::now() - start_time < kTimeout) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    calls_before_shutdown = calls;
+    const auto elapsed = std::chrono::steady_clock::now() - start_time;
+
+    BOOST_CHECK_GE(calls_before_shutdown, kExpectedCalls);
+    BOOST_CHECK(elapsed >= calls_before_shutdown * interval);
   }
 
-  BOOST_CHECK_GT(calls, 7);
-  BOOST_CHECK_LT(calls, 11 + 1);
+  // the task runs a last time on shutdown
+  BOOST_CHECK_GT(calls.load(), calls_before_shutdown);
 }
 
 BOOST_AUTO_TEST_CASE(scheduledtasktimingfullqueue) {
-#if defined(OS_MACOSX) || defined(_WIN32)
-  // skip this test on osx to avoid failures on travis CI
-  // windows: sleeps and timed waits are rounded up to the timer resolution (~15.6ms), too coarse for 8ms intervals
-  return;
-#endif
-  std::ostringstream string_stream;
-  std::chrono::system_clock::time_point last_call;
-  size_t calls = 0;
-  auto start_time = std::chrono::high_resolution_clock::now();
-  {
-    ActiveObject<std::ostringstream> wrapped_stream(&string_stream, std::bind(ScheduledTask, &calls),
-                                                    std::chrono::milliseconds(8));
-    for (size_t i = 0; i < 15000; ++i) {
-      wrapped_stream([i](std::ostream& o) { o << "Hello world" << i << std::endl; });
+  const std::chrono::milliseconds interval(8);
+  size_t executed = 0;
+  size_t enqueued = 0;
+  std::atomic<size_t> calls{0};
+  size_t calls_before_shutdown = 0;
 
-      if (i % 50 == 0) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  const auto start_time = std::chrono::steady_clock::now();
+  {
+    ActiveObject<size_t> wrapped_counter(&executed, [&calls] { ++calls; }, interval);
+    while (calls < kExpectedCalls && std::chrono::steady_clock::now() - start_time < kTimeout) {
+      // keep the queue filled, but bounded
+      if (wrapped_counter.Size() < 1000) {
+        wrapped_counter([](size_t& counter) { ++counter; });
+        ++enqueued;
+      } else {
+        std::this_thread::yield();
       }
     }
+    calls_before_shutdown = calls;
+    const auto elapsed = std::chrono::steady_clock::now() - start_time;
+
+    BOOST_CHECK_GE(calls_before_shutdown, kExpectedCalls);
+    BOOST_CHECK(elapsed >= calls_before_shutdown * interval);
   }
-  auto end_time = std::chrono::high_resolution_clock::now();
 
-  size_t duration = std::chrono::duration<double, std::milli>(end_time - start_time).count();
-  size_t expected_min_calls = (duration / 8) > 5 ? ((duration - duration / 10) / 8) - 5 : 0;
-
-  BOOST_CHECK_GT(expected_min_calls, 0);
-  BOOST_CHECK_GT(calls, expected_min_calls);
-  BOOST_CHECK_LT(calls, (duration / 8) + 1 + 1);
+  // the task runs a last time on shutdown, after all items have been executed
+  BOOST_CHECK_GT(calls.load(), calls_before_shutdown);
+  BOOST_CHECK_EQUAL(executed, enqueued);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

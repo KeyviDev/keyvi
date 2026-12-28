@@ -47,7 +47,7 @@ class ActiveObject final {
         resource_(resource),
         flush_interval_(flush_interval),
         scheduled_task_(scheduled_task),
-        scheduled_task_next_run_(std::chrono::system_clock::now() + flush_interval_),
+        scheduled_task_next_run_(std::chrono::steady_clock::now() + flush_interval_),
         done_(false) {
     worker_ = std::thread([this] {
       std::function<void()> item;
@@ -57,7 +57,7 @@ class ActiveObject final {
         }
 
         // run only if flush interval has passed
-        auto tp = std::chrono::system_clock::now();
+        auto tp = std::chrono::steady_clock::now();
         if (tp > scheduled_task_next_run_) {
           scheduled_task_next_run_ = tp + flush_interval_;
           TRACE("run scheduled task");
@@ -91,7 +91,7 @@ class ActiveObject final {
 
   std::function<void()> scheduled_task_;
 
-  std::chrono::time_point<std::chrono::system_clock> scheduled_task_next_run_;
+  std::chrono::time_point<std::chrono::steady_clock> scheduled_task_next_run_;
 
   std::thread worker_;
 
