@@ -27,18 +27,20 @@
 
 #include <algorithm>
 #include <array>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "keyvi/dictionary/dictionary_types.h"
 #include "keyvi/dictionary/fsa/automata.h"
 #include "keyvi/dictionary/fsa/generator.h"
 #include "keyvi/dictionary/fsa/internal/float_vector_value_store.h"
 #include "keyvi/dictionary/fsa/internal/int_inner_weights_value_store.h"
 #include "keyvi/dictionary/fsa/internal/int_value_store.h"
-#include "keyvi/dictionary/fsa/internal/json_value_store.h"
 #include "keyvi/dictionary/fsa/internal/sparse_array_persistence.h"
 #include "keyvi/dictionary/fsa/internal/string_value_store.h"
+#include "keyvi/dictionary/fsa/internal/v1/json_value_store.h"
 #include "keyvi/util/configuration.h"
 
 // #define ENABLE_TRACING
@@ -100,7 +102,7 @@ class CompilationUtils {
     dictionary::fsa::internal::SparseArrayPersistence<> p(2048, boost::filesystem::temp_directory_path());
 
     dictionary::fsa::Generator<dictionary::fsa::internal::SparseArrayPersistence<>,
-                               dictionary::fsa::internal::JsonValueStore>
+                               dictionary::fsa::internal::v1::JsonValueStore>
         g(keyvi::util::parameters_t({{"memory_limit_mb", "10"}}));
 
     for (const auto& pair : *input) {
@@ -114,6 +116,22 @@ class CompilationUtils {
 
     dictionary::fsa::automata_t f(new dictionary::fsa::Automata(file_name.c_str()));
     return f;
+  }
+
+  /** Compiles a JSON dictionary with the JsonDictionaryCompiler, e.g. in the format given by "value_store_version" */
+  static dictionary::fsa::automata_t CompileJson(std::vector<std::pair<std::string, std::string>>* input,
+                                                 const std::string& file_name,
+                                                 const keyvi::util::parameters_t& params) {
+    keyvi::util::parameters_t compiler_params = params;
+    compiler_params.emplace("memory_limit_mb", "10");
+    dictionary::JsonDictionaryCompiler compiler(compiler_params);
+    for (const auto& [key, value] : *input) {
+      compiler.Add(key, value);
+    }
+    compiler.Compile();
+    compiler.WriteToFile(file_name);
+
+    return std::make_shared<dictionary::fsa::Automata>(file_name);
   }
 
   static dictionary::fsa::automata_t CompileIntWithInnerWeights(std::vector<std::pair<std::string, uint32_t>>* input,

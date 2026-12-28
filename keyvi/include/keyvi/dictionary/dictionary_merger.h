@@ -168,6 +168,9 @@ class DictionaryMerger final {
 
   const MergeStats& GetStats() const { return stats_; }
 
+  /** The value store type of the dictionary this writes. */
+  [[nodiscard]] static constexpr fsa::internal::value_store_t GetValueStoreType() { return ValueStoreType; }
+
  private:
   typename GeneratorAdapter::AdapterPtr generator_;
   bool append_merge_ = false;

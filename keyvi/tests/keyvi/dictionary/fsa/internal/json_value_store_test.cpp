@@ -22,17 +22,21 @@
  *      Author: hendrik
  */
 
-#include "keyvi/dictionary/fsa/internal/json_value_store.h"
+// tests for both JSON value store versions, see v2/json_value_store_test.cpp for tests of v2 only
 
+#include <cstdint>
 #include <filesystem>
 #include <string>
+#include <type_traits>
 
-#include <boost/filesystem.hpp>
-#include <boost/interprocess/file_mapping.hpp>
+#include <boost/mpl/list.hpp>
 #include <boost/test/unit_test.hpp>
 
 #include "keyvi/dictionary/fsa/internal/constants.h"
-#include "keyvi/dictionary/fsa/internal/value_store_properties.h"
+#include "keyvi/dictionary/fsa/internal/v1/json_value_store.h"
+#include "keyvi/dictionary/fsa/internal/v2/json_value_store.h"
+#include "keyvi/dictionary/fsa/internal/value_store_types.h"
+#include "keyvi/testing/value_store_file.h"
 #include "keyvi/util/configuration.h"
 
 namespace keyvi {
@@ -40,36 +44,49 @@ namespace dictionary {
 namespace fsa {
 namespace internal {
 
+namespace {
+
+using json_value_store_types = boost::mpl::list<std::integral_constant<value_store_t, value_store_t::JSON>,
+                                                std::integral_constant<value_store_t, value_store_t::JSON_V2>>;
+
+template <typename T>
+using writer_t = typename ValueStoreComponents<T::value>::value_store_writer_t;
+
+template <typename T>
+using reader_t = typename ValueStoreComponents<T::value>::value_store_reader_t;
+
+std::string LargeValue(const size_t size) {
+  return "{\"" + std::string(size, 'a') + "\":42}";
+}
+
+}  // namespace
+
 // The name of the suite must be a different name to your class
 BOOST_AUTO_TEST_SUITE(JsonValueTest)
 
-BOOST_AUTO_TEST_CASE(minimization) {
-  JsonValueStore strings(keyvi::util::parameters_t{
-      {TEMPORARY_PATH_KEY, std::filesystem::temp_directory_path().string()}, {"memory_limit_mb", "10"}});
+BOOST_AUTO_TEST_CASE_TEMPLATE(minimization, T, json_value_store_types) {
+  writer_t<T> strings(testing::ValueStoreParams());
   bool no_minimization = false;
-  uint64_t v = strings.AddValue("{\"mytestvalue\":25, \"mytestvalue2\":23}", &no_minimization);
+  const uint64_t v = strings.AddValue(R"({"mytestvalue":25, "mytestvalue2":23})", &no_minimization);
   BOOST_CHECK_EQUAL(v, 0);
-  uint64_t w = strings.AddValue("othervalue", &no_minimization);
-  uint64_t x = strings.AddValue("{\"mytestvalue3\":55, \"mytestvalue4\":773}", &no_minimization);
+  const uint64_t w = strings.AddValue("othervalue", &no_minimization);
+  const uint64_t x = strings.AddValue(R"({"mytestvalue3":55, "mytestvalue4":773})", &no_minimization);
 
   BOOST_CHECK(w > 0);
-  BOOST_CHECK_EQUAL(v, strings.AddValue("{\"mytestvalue\": 25, \"mytestvalue2\": 23}", &no_minimization));
-  BOOST_CHECK_EQUAL(x, strings.AddValue("{\"mytestvalue3\":55, \"mytestvalue4\":773}", &no_minimization));
+  BOOST_CHECK_EQUAL(v, strings.AddValue(R"({"mytestvalue": 25, "mytestvalue2": 23})", &no_minimization));
+  BOOST_CHECK_EQUAL(x, strings.AddValue(R"({"mytestvalue3":55, "mytestvalue4":773})", &no_minimization));
   BOOST_CHECK_EQUAL(w, strings.AddValue("othervalue", &no_minimization));
 }
 
-BOOST_AUTO_TEST_CASE(minimization_largevalues) {
-  JsonValueStore values(keyvi::util::parameters_t{{TEMPORARY_PATH_KEY, std::filesystem::temp_directory_path().string()},
-                                                  {"memory_limit_mb", "10"}});
+BOOST_AUTO_TEST_CASE_TEMPLATE(minimization_largevalues, T, json_value_store_types) {
+  writer_t<T> values(testing::ValueStoreParams());
   bool no_minimization = false;
   // create a value that is longer than a ushort can store
-  std::string value = "{\"";
-  value += std::string(70000, 'a');
-  value += "\":42}";
+  const std::string value = LargeValue(70000);
 
-  uint64_t v = values.AddValue(value, &no_minimization);
+  const uint64_t v = values.AddValue(value, &no_minimization);
   BOOST_CHECK_EQUAL(v, 0);
-  uint64_t w = values.AddValue("othervalue", &no_minimization);
+  const uint64_t w = values.AddValue("othervalue", &no_minimization);
   BOOST_CHECK(v != w);
 
   BOOST_CHECK(w > 0);
@@ -77,10 +94,10 @@ BOOST_AUTO_TEST_CASE(minimization_largevalues) {
   BOOST_CHECK_EQUAL(w, values.AddValue("othervalue", &no_minimization));
 }
 
-BOOST_AUTO_TEST_CASE(minimization_largevalue_small_memory) {
+BOOST_AUTO_TEST_CASE_TEMPLATE(minimization_largevalue_small_memory, T, json_value_store_types) {
   // combination of small value store and large values, spawning more than 1 chunk
-  JsonValueStore values(keyvi::util::parameters_t{{TEMPORARY_PATH_KEY, std::filesystem::temp_directory_path().string()},
-                                                  {"memory_limit", "500000"}});
+  writer_t<T> values(keyvi::util::parameters_t{{TEMPORARY_PATH_KEY, std::filesystem::temp_directory_path().string()},
+                                               {"memory_limit", "500000"}});
   bool no_minimization = false;
   // create a value that almost fills the 1st chunk
   std::string padding_value = "{\"";
@@ -96,9 +113,10 @@ BOOST_AUTO_TEST_CASE(minimization_largevalue_small_memory) {
   value += std::string(4000, 'c');
   value += "\":12}";
 
-  uint64_t v = values.AddValue(value, &no_minimization);
-  BOOST_CHECK_EQUAL(v, 49999);
-  uint64_t w = values.AddValue("othervalue", &no_minimization);
+  const uint64_t v = values.AddValue(value, &no_minimization);
+  // v2 stores 1 byte less, as there is no compression code prefix
+  BOOST_CHECK_EQUAL(v, T::value == value_store_t::JSON ? 49999 : 49998);
+  const uint64_t w = values.AddValue("othervalue", &no_minimization);
   BOOST_CHECK(v != w);
 
   BOOST_CHECK(w > 0);
@@ -106,53 +124,33 @@ BOOST_AUTO_TEST_CASE(minimization_largevalue_small_memory) {
   BOOST_CHECK_EQUAL(w, values.AddValue("othervalue", &no_minimization));
 }
 
-BOOST_AUTO_TEST_CASE(minimization2) {
-  JsonValueStore strings(keyvi::util::parameters_t{
-      {TEMPORARY_PATH_KEY, std::filesystem::temp_directory_path().string()}, {"memory_limit_mb", "10"}});
+BOOST_AUTO_TEST_CASE_TEMPLATE(minimization2, T, json_value_store_types) {
+  writer_t<T> strings(testing::ValueStoreParams());
   bool no_minimization = false;
 
-  uint64_t v = strings.AddValue(
-      "{\"f\": 5571575, \"df\": 1362790, \"uqf\": 2129086, \"tf1df\": 99838, \"tf2df\": 274586, \"tf3df\": 481278, "
-      "\"tf5df\": 811157}",
+  const uint64_t v = strings.AddValue(
+      R"({"f": 5571575, "df": 1362790, "uqf": 2129086, "tf1df": 99838, "tf2df": 274586, "tf3df": 481278, )"
+      R"("tf5df": 811157})",
       &no_minimization);
-  uint64_t w = strings.AddValue(
-      "{\"f\": 3, \"df\": 1, \"uqf\": 1, \"tf1df\": 0, \"tf2df\": 0, \"tf3df\": 0, \"tf5df\": 0}", &no_minimization);
+  const uint64_t w = strings.AddValue(R"({"f": 3, "df": 1, "uqf": 1, "tf1df": 0, "tf2df": 0, "tf3df": 0, "tf5df": 0})",
+                                      &no_minimization);
   BOOST_CHECK(v != w);
 }
 
-BOOST_AUTO_TEST_CASE(persistence) {
-  JsonValueStore json_value_store(keyvi::util::parameters_t{
-      {TEMPORARY_PATH_KEY, std::filesystem::temp_directory_path().string()}, {"memory_limit_mb", "10"}});
+BOOST_AUTO_TEST_CASE_TEMPLATE(persistence, T, json_value_store_types) {
+  writer_t<T> json_value_store(testing::ValueStoreParams());
   bool no_minimization = false;
-  std::string value = "{\"";
-  value += std::string(60000, 'a');
-  value += "\":42}";
+  const std::string value = LargeValue(60000);
 
-  uint64_t v = json_value_store.AddValue(value, &no_minimization);
-  uint64_t w = json_value_store.AddValue("{\"mytestvalue2\":23}", &no_minimization);
+  const uint64_t v = json_value_store.AddValue(value, &no_minimization);
+  const uint64_t w = json_value_store.AddValue(R"({"mytestvalue2":23})", &no_minimization);
 
-  boost::filesystem::path temp_path = boost::filesystem::temp_directory_path();
+  auto file = testing::ValueStoreFile<reader_t<T>>::Write(&json_value_store);
+  const auto reader = file.OpenReader();
 
-  temp_path /= boost::filesystem::unique_path("dictionary-unit-test-temp-dictionary-%%%%-%%%%-%%%%-%%%%");
-
-  std::string filename = temp_path.string();
-
-  std::ofstream out_stream(filename, std::ios::binary);
-  json_value_store.Write(out_stream);
-  out_stream.close();
-
-  std::ifstream in_stream(filename, std::ios::binary);
-  auto file_mapping = new boost::interprocess::file_mapping(filename.c_str(), boost::interprocess::read_only);
-
-  fsa::internal::ValueStoreProperties properties = fsa::internal::ValueStoreProperties::FromJson(in_stream);
-
-  JsonValueStoreReader reader(file_mapping, properties, loading_strategy_types::lazy);
-
-  BOOST_CHECK_EQUAL(value, reader.GetValueAsString(v));
-  BOOST_CHECK_EQUAL("{\"mytestvalue2\":23}", reader.GetValueAsString(w));
-  BOOST_CHECK(reader.GetValueStoreType() == value_store_t::JSON);
-
-  std::remove(filename.c_str());
+  BOOST_CHECK_EQUAL(value, reader->GetValueAsString(v));
+  BOOST_CHECK_EQUAL(R"({"mytestvalue2":23})", reader->GetValueAsString(w));
+  BOOST_CHECK(reader->GetValueStoreType() == T::value);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

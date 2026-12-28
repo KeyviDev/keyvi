@@ -44,9 +44,11 @@ constexpr size_t COPY_VALUE_STORE_PAYLOAD_BUFFER_SIZE = static_cast<size_t>(64) 
  *
  * The file is read in binary mode, exactly the size of the value store is copied, throws if the file can not be
  * read or is truncated.
+ *
+ * @param skip_at_end number of bytes at the end of the payload not to copy
  */
 inline void CopyValueStorePayload(const std::string& filename, const ValueStoreProperties& properties,
-                                  std::ostream* stream) {
+                                  std::ostream* stream, const size_t skip_at_end = 0) {
   std::ifstream in_stream(filename, std::ios::binary);
   if (!in_stream.good()) {
     throw std::invalid_argument("can not open dictionary file: " + filename);
@@ -54,7 +56,7 @@ inline void CopyValueStorePayload(const std::string& filename, const ValueStoreP
   in_stream.seekg(static_cast<std::streamoff>(properties.GetOffset()));
 
   std::vector<char> buffer(COPY_VALUE_STORE_PAYLOAD_BUFFER_SIZE);
-  size_t remaining = properties.GetSize();
+  size_t remaining = properties.GetSize() - skip_at_end;
   while (remaining > 0) {
     const size_t chunk_size = std::min(remaining, buffer.size());
     in_stream.read(buffer.data(), static_cast<std::streamsize>(chunk_size));

@@ -28,6 +28,7 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <string>
 
 #include "keyvi/util/hash.h"
 #include "keyvi/util/vint.h"
@@ -77,64 +78,105 @@ struct RawPointer final {
   uint16_t cookie_ = 0;
 };
 
-template <class PersistenceT, class HashCodeTypeT = int32_t>
-struct RawPointerForCompare final {
+/**
+ * Comparison of a value with a stored value, which is prefixed with its length: a varint or, if FLAGGED, a flagged
+ * varint (see keyvi::util::encodeFlaggedVarInt). If flagged, the flag is part of the value: values with the same bytes
+ * but a different flag are different.
+ */
+template <class PersistenceT, class HashCodeTypeT, bool FLAGGED>
+struct BasicRawPointerForCompare final {
  public:
-  RawPointerForCompare(const char* value, size_t value_size, PersistenceT* persistence)
+  BasicRawPointerForCompare(const char* value, size_t value_size, PersistenceT* persistence)
       : value_(value),
         value_size_(value_size),
         persistence_(persistence),
         hashcode_(static_cast<HashCodeTypeT>(keyvi::util::HashBytes(value, value_size))) {
+    static_assert(!FLAGGED, "flagged values require the flag");
+    TRACE("hashcode %lld", static_cast<long long>(hashcode_));  // NOLINT(runtime/int)
+  }
+
+  BasicRawPointerForCompare(const char* value, size_t value_size, bool flag, PersistenceT* persistence)
+      : value_(value),
+        value_size_(value_size),
+        flag_(flag),
+        persistence_(persistence),
+        hashcode_(static_cast<HashCodeTypeT>(keyvi::util::HashBytes(value, value_size))) {
+    static_assert(FLAGGED, "only flagged values have a flag");
     TRACE("hashcode %lld", static_cast<long long>(hashcode_));  // NOLINT(runtime/int)
   }
 
   HashCodeTypeT GetHashcode() const { return hashcode_; }
 
-  bool operator==(const RawPointer<HashCodeTypeT>& l) const {
+  bool operator==(const RawPointer<HashCodeTypeT>& stored) const {
     TRACE("check equality, 1st hashcode");
 
     // First filter - check if hash code  is the same
-    if (l.GetHashcode() != hashcode_) {
+    if (stored.GetHashcode() != hashcode_) {
       return false;
     }
 
     TRACE("check equality, 2nd length");
-    size_t length_l = l.GetLength();
-
-    if (length_l < std::numeric_limits<uint16_t>::max()) {
-      if (length_l != value_size_) {
+    if (stored.GetLength() < std::numeric_limits<uint16_t>::max()) {
+      if (stored.GetLength() != value_size_) {
         return false;
       }
 
-      TRACE("check equality, 3rd buffer %d %d %d", l.GetOffset(), value_size_, keyvi::util::getVarIntLength(length_l));
-      // we know the length, skip the length byte and compare the value
-      return persistence_->Compare(l.GetOffset() + keyvi::util::getVarIntLength(length_l), value_, value_size_);
+      TRACE("check equality, 3rd buffer %d %d", stored.GetOffset(), value_size_);
+      if constexpr (FLAGGED) {
+        // we know the length, so the length prefix only differs in the flag, which is in the 1st byte
+        const auto first_byte = static_cast<char>(keyvi::util::getFlaggedVarIntFirstByte(value_size_, flag_));
+        if (!persistence_->Compare(stored.GetOffset(), &first_byte, 1)) {
+          return false;
+        }
+      }
+      // skip the length prefix and compare the value
+      return persistence_->Compare(stored.GetOffset() + LengthPrefixSize(), value_, value_size_);
     }
 
-    // we do not know the length, first get it, then compare
-    if (persistence_->GetAddressQuickTestOk(l.GetOffset(), 8)) {
-      length_l = keyvi::util::decodeVarInt(reinterpret_cast<uint8_t*>(persistence_->GetAddress(l.GetOffset())));
-    } else {
-      char buf[8];
-      persistence_->GetBuffer(l.GetOffset(), buf, 8);
-
-      length_l = keyvi::util::decodeVarInt(reinterpret_cast<uint8_t*>(buf));
-    }
-
-    if (length_l != value_size_) {
+    // we do not know the length (large values), compare the length prefix, then the value
+    if (value_size_ < std::numeric_limits<uint16_t>::max()) {
       return false;
     }
+    const std::string length_prefix = EncodeLengthPrefix();
 
-    TRACE("check equality, 3rd buffer %d %d", l.GetOffset(), value_size_);
-    return persistence_->Compare(l.GetOffset() + keyvi::util::getVarIntLength(length_l), value_, value_size_);
+    TRACE("check equality, 3rd buffer %d %d", stored.GetOffset(), value_size_);
+    return persistence_->Compare(stored.GetOffset(), length_prefix.data(), length_prefix.size()) &&
+           persistence_->Compare(stored.GetOffset() + length_prefix.size(), value_, value_size_);
   }
 
  private:
   const char* value_;
   size_t value_size_;
+  bool flag_ = false;
   PersistenceT* persistence_;
   HashCodeTypeT hashcode_;
+
+  [[nodiscard]] size_t LengthPrefixSize() const {
+    if constexpr (FLAGGED) {
+      return keyvi::util::getFlaggedVarIntLength(value_size_);
+    } else {
+      return keyvi::util::getVarIntLength(value_size_);
+    }
+  }
+
+  [[nodiscard]] std::string EncodeLengthPrefix() const {
+    std::string length_prefix;
+    if constexpr (FLAGGED) {
+      keyvi::util::encodeFlaggedVarInt(value_size_, flag_, &length_prefix);
+    } else {
+      keyvi::util::encodeVarInt(value_size_, &length_prefix);
+    }
+    return length_prefix;
+  }
 };
+
+/** Comparison for value stores with a varint length prefix. */
+template <class PersistenceT, class HashCodeTypeT = int32_t>
+using RawPointerForCompare = BasicRawPointerForCompare<PersistenceT, HashCodeTypeT, false>;
+
+/** Comparison for value stores with a flagged length prefix, the flag is part of the value. */
+template <class PersistenceT, class HashCodeTypeT = int32_t>
+using RawPointerForCompareFlagged = BasicRawPointerForCompare<PersistenceT, HashCodeTypeT, true>;
 
 /**
  * Comparison for the string value store which does not use length prefixes

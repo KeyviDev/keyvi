@@ -50,6 +50,8 @@
 namespace keyvi::dictionary::fsa::internal {
 
 static constexpr const char* COMPRESSION_PROPERTY = "__compression";
+// properties of a specific value store type (json), interpreted by the value store
+static constexpr const char* SPECIALIZED_VALUE_STORE_PROPERTY = "specialized_value_store_properties";
 static constexpr const char* SIZE_PROPERTY = "size";
 static constexpr const char* UNIQUE_VALUES_PROPERTY = "unique_values";
 static constexpr const char* VALUES_PROPERTY = "values";
@@ -60,12 +62,14 @@ class ValueStoreProperties final {
 
   // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   ValueStoreProperties(const size_t offset, const size_t size, const size_t number_of_values,
-                       const size_t number_of_unique_values, std::string compression)
+                       const size_t number_of_unique_values, std::string compression,
+                       std::string specialized_value_store_properties = {})
       : offset_(offset),
         size_(size),
         number_of_values_(number_of_values),
         number_of_unique_values_(number_of_unique_values),
-        compression_(std::move(compression)) {}
+        compression_(std::move(compression)),
+        specialized_value_store_properties_(std::move(specialized_value_store_properties)) {}
 
   [[nodiscard]] size_t GetSize() const { return size_; }
 
@@ -74,6 +78,13 @@ class ValueStoreProperties final {
   [[nodiscard]] size_t GetNumberOfValues() const { return number_of_values_; }
 
   [[nodiscard]] size_t GetNumberOfUniqueValues() const { return number_of_unique_values_; }
+
+  [[nodiscard]] const std::string& GetCompression() const { return compression_; }
+
+  /** Properties of the specific value store type (json), empty if none. */
+  [[nodiscard]] const std::string& GetSpecializedValueStoreProperties() const {
+    return specialized_value_store_properties_;
+  }
 
   [[nodiscard]] std::string GetStatistics() const {
     rapidjson::StringBuffer string_buffer;
@@ -99,6 +110,7 @@ class ValueStoreProperties final {
       writer->Key(COMPRESSION_PROPERTY);
       writer->String(compression_);
     }
+    // like the specialized dictionary properties, the specialized properties are internal to the value store
     writer->EndObject();
   }
 
@@ -124,6 +136,10 @@ class ValueStoreProperties final {
       if (!compression_.empty()) {
         writer.Key(COMPRESSION_PROPERTY);
         writer.String(compression_);
+      }
+      if (!specialized_value_store_properties_.empty()) {
+        writer.Key(SPECIALIZED_VALUE_STORE_PROPERTY);
+        writer.String(specialized_value_store_properties_);
       }
       writer.EndObject();
     }
@@ -163,7 +179,21 @@ class ValueStoreProperties final {
       compression = compression_member->value.GetString();
     }
 
-    return {offset, size, number_of_values, number_of_unique_values, compression};
+    std::string specialized_value_store_properties;
+    const auto specialized_member = value_store_properties.FindMember(SPECIALIZED_VALUE_STORE_PROPERTY);
+    if (specialized_member != value_store_properties.MemberEnd()) {
+      if (!specialized_member->value.IsString()) {
+        throw std::invalid_argument("file is corrupt: invalid specialized value store properties");
+      }
+      specialized_value_store_properties = specialized_member->value.GetString();
+    }
+
+    return {offset,
+            size,
+            number_of_values,
+            number_of_unique_values,
+            std::move(compression),
+            std::move(specialized_value_store_properties)};
   }
 
  private:
@@ -172,6 +202,7 @@ class ValueStoreProperties final {
   size_t number_of_values_ = 0;
   size_t number_of_unique_values_ = 0;
   std::string compression_;
+  std::string specialized_value_store_properties_;
 };
 
 }  // namespace keyvi::dictionary::fsa::internal

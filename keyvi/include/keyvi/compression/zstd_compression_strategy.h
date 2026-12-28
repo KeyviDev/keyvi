@@ -36,8 +36,6 @@
 #include <stdexcept>
 #include <string>
 
-#include "keyvi/dictionary/fsa/internal/constants.h"
-
 #ifndef ZSTD_DEFAULT_CLEVEL
 
 /*-=====  Pre-defined compression levels  =====-*/
@@ -109,36 +107,6 @@ struct ZstdCompressionStrategy final : public CompressionStrategy {
     return uncompressed;
   }
 
-  /**
-   * Decompress a zstd frame that has been split into prefix and data, e.g. the frame start (magic number)
-   * which is stored only once for all values.
-   *
-   * Uses only the stable zstd API and a standard decoder, so it works with every frame format the linked
-   * zstd library supports, regardless of the magic number.
-   */
-  static std::string DoDecompressWithPrefix(const std::string& prefix, const char* data, const size_t size) {
-    // reassemble the frame in a buffer per thread: copying the compressed data is cheap compared to the
-    // decompression and faster than streaming prefix and data as 2 chunks
-    thread_local std::string frame;
-
-    // keep the buffer for typical values, but do not keep large buffers per thread (also on error)
-    // NOLINTNEXTLINE(cppcoreguidelines-special-member-functions,hicpp-special-member-functions)
-    struct ReleaseLargeBuffer {
-      std::string* buffer;
-      ~ReleaseLargeBuffer() {
-        if (buffer->capacity() > MAX_RETAINED_FRAME_BUFFER_SIZE) {
-          std::string().swap(*buffer);
-        }
-      }
-    } const release_large_buffer{&frame};
-
-    frame.assign(prefix).append(data, size);
-    return DoDecompress(frame.data(), frame.size());
-  }
-
-  /** maximum size of the frame buffer kept per thread for DoDecompressWithPrefix */
-  static constexpr size_t MAX_RETAINED_FRAME_BUFFER_SIZE = size_t{1024} * 1024;
-
   [[nodiscard]] CompressionAlgorithm GetCompressionAlgorithm() const override { return ZSTD_COMPRESSION; }
 
   [[nodiscard]] std::string name() const override { return "zstd"; }
@@ -157,80 +125,6 @@ struct ZstdCompressionStrategy final : public CompressionStrategy {
     }
     return dctx.get();
   }
-};
-
-/**
- * zstd without the 4 byte magic number at the start of every frame.
- *
- * Not selectable via the "compression" parameter (compression_strategy(name)). To decompress with a standard zstd
- * decoder, prepend the magic number (0x28 0xb5 0x2f 0xfd).
- */
-struct ZstdMagiclessCompressionStrategy final : public CompressionStrategy {
-  explicit ZstdMagiclessCompressionStrategy(int compression_level = ZSTD_DEFAULT_CLEVEL)
-      : compression_level_(compression_level), cctx_(ZSTD_createCCtx()) {
-    if (cctx_ == nullptr) {    // GCOVR_EXCL_BR_LINE
-      throw std::bad_alloc();  // GCOVR_EXCL_LINE
-    }
-  }
-
-  ~ZstdMagiclessCompressionStrategy() override { ZSTD_freeCCtx(cctx_); }
-
-  ZstdMagiclessCompressionStrategy(const ZstdMagiclessCompressionStrategy&) = delete;
-  ZstdMagiclessCompressionStrategy& operator=(const ZstdMagiclessCompressionStrategy&) = delete;
-  ZstdMagiclessCompressionStrategy(ZstdMagiclessCompressionStrategy&&) = delete;
-  ZstdMagiclessCompressionStrategy& operator=(ZstdMagiclessCompressionStrategy&&) = delete;
-
-  std::string Decompress(const char* data, const size_t size) const override { return DoDecompress(data, size); }
-
-  static std::string DoDecompress(const char* data, const size_t size) {
-    return ZstdCompressionStrategy::DoDecompressWithPrefix(FramePrefix(), data, size);
-  }
-
-  [[nodiscard]] CompressionAlgorithm GetCompressionAlgorithm() const override { return ZSTD_MAGICLESS; }
-
-  [[nodiscard]] std::string name() const override { return "zstd_magicless"; }
-
-  [[nodiscard]] uint64_t GetFileVersionMin() const override { return 4; }
-
-  /**
-   * The magic number of the zstd1 frame format (0xFD2FB528, little endian), the bytes left out of every frame.
-   *
-   * Intentionally a constant and not ZSTD_MAGICNUMBER: compression verifies that the frames written by the linked
-   * zstd library start with it and fails otherwise, a different frame format must be introduced explicitly.
-   */
-  static std::string FramePrefix() { return {"\x28\xb5\x2f\xfd", 4}; }
-
-  [[nodiscard]] std::string GetFramePrefix() const override { return FramePrefix(); }
-
-  void DoCompress(buffer_t* buffer, size_t offset, const char* raw, size_t raw_size) override {
-    static constexpr size_t PREFIX_SIZE = 4;
-    size_t output_length = ZSTD_compressBound(raw_size);
-    buffer->resize(output_length + offset);
-
-    // a standard frame (ZSTD_compressCCtx is faster than ZSTD_compress2 for small values), the magic number is
-    // removed afterwards
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic)
-    char* frame = buffer->data() + offset;
-    output_length = ZSTD_compressCCtx(cctx_, frame, output_length, raw, raw_size, compression_level_);
-    if (ZSTD_isError(output_length) != 0U) {  // GCOVR_EXCL_BR_LINE
-      // GCOVR_EXCL_START
-      throw std::runtime_error(std::string("zstd magicless compression failed: ") + ZSTD_getErrorName(output_length));
-      // GCOVR_EXCL_STOP
-    }
-    if (output_length < PREFIX_SIZE || std::memcmp(frame, FramePrefix().data(), PREFIX_SIZE) != 0) {
-      // GCOVR_EXCL_START
-      throw std::runtime_error("zstd magicless compression failed: unexpected frame format");
-      // GCOVR_EXCL_STOP
-    }
-
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic)
-    std::memmove(frame, frame + PREFIX_SIZE, output_length - PREFIX_SIZE);
-    buffer->resize(offset + output_length - PREFIX_SIZE);
-  }
-
- private:
-  int compression_level_;
-  ZSTD_CCtx* cctx_;
 };
 
 } /* namespace compression */

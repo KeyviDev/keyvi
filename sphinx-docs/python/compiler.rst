@@ -60,11 +60,23 @@ Additional parameters for ``JsonDictionaryCompiler`` and ``FloatVectorDictionary
    * - ``compression``
      - str
      - none
-     - Compression type: ``'zlib'``, ``'snappy'``, ``'zstd'``, or empty for none.
+     - Compression type: ``'zlib'``, ``'snappy'``, ``'zstd'``, or empty for none. JSON with
+       ``value_store_version`` ``'2'`` also supports ``'zstd_dict'``, see `Compression dictionaries`_.
    * - ``compression_threshold``
      - int
      - 32
-     - Minimum value size in bytes to apply compression.
+     - Minimum value size in bytes to apply compression. Not used by ``value_store_version`` ``'2'``.
+   * - ``value_store_version``
+     - str
+     - 1
+     - JSON only. Format of the values: ``'1'`` or ``'2'``. Version ``'2'`` is smaller and requires a newer
+       keyvi version to read. It compresses every value larger than 16 bytes and stores a value uncompressed if
+       compression does not make it smaller.
+   * - ``compression_dictionary``
+     - bytes
+     - none
+     - JSON with ``value_store_version`` ``'2'`` and compression ``'zstd_dict'`` only. The zstd dictionary, it is
+       stored in the dictionary file. See `Compression dictionaries`_.
    * - ``floating_point_precision``
      - str
      - double
@@ -88,6 +100,48 @@ Merger-specific parameters:
      - str
      - standard
      - Set to ``'append'`` for append mode.
+
+Compression dictionaries
+------------------------
+
+JSON values are often small and similar to each other, e.g. product data with the same keys. Compressed one by one,
+small values hardly get smaller. With compression ``'zstd_dict'`` (``value_store_version`` ``'2'``), values are
+compressed with a zstd dictionary that is trained on samples of the values, which works well even for small values.
+
+Train the dictionary with ``JsonZstdDictionaryTrainer``, then pass it as ``compression_dictionary`` to the compiler.
+Pass the same ``params`` to the trainer as to the compiler: the trainer converts values like the compiler does
+(e.g. ``floating_point_precision``) and ignores the parameters that do not apply.
+
+.. code-block:: python
+
+   import json
+
+   from keyvi.compiler import JsonDictionaryCompiler, JsonZstdDictionaryTrainer
+
+   params = {"value_store_version": "2", "floating_point_precision": "single"}
+
+   trainer = JsonZstdDictionaryTrainer(params)
+   for value in values:
+       trainer.add(json.dumps(value))
+   compression_dictionary = trainer.train()
+
+   compiler = JsonDictionaryCompiler(
+       {**params, "compression": "zstd_dict", "compression_dictionary": compression_dictionary}
+   )
+   for key, value in data:
+       compiler.add(key, json.dumps(value))
+   compiler.compile()
+   compiler.write_to_file("data.kv")
+
+Any number of values can be added to the trainer, it keeps a random sample of at most ``max_samples`` values
+(default: 5000). A few thousand values are usually enough, more samples hardly improve the dictionary. Training
+requires at least 15 values and 1 KB of data. The dictionary is at most ``dictionary_size`` bytes (default: 16 KB)
+and is stored once in the dictionary file.
+
+Dictionaries can only be merged if they use the same compression dictionary.
+
+.. autoclass:: keyvi.compiler.JsonZstdDictionaryTrainer
+   :members:
 
 Compilers
 ---------

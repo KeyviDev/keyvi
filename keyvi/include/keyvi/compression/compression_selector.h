@@ -39,6 +39,8 @@
 #include "keyvi/compression/snappy_compression_strategy.h"
 #include "keyvi/compression/zlib_compression_strategy.h"
 #include "keyvi/compression/zstd_compression_strategy.h"
+#include "keyvi/compression/zstd_dict_compression_strategy.h"
+#include "keyvi/compression/zstd_magicless_compression_strategy.h"
 
 // #define ENABLE_TRACING
 #include "keyvi/dictionary/util/trace.h"
@@ -46,21 +48,40 @@
 namespace keyvi {
 namespace compression {
 
-/** Returns an instance of a compression strategy by name. */
-inline CompressionStrategy* compression_strategy(const std::string& name = "") {
+/**
+ * Returns an instance of a compression strategy by name (user input, e.g. the "compression" parameter).
+ *
+ * @param frameless for values stored without the framing of the compression format, see
+ * compression_algorithm_by_name, zstd_dict is only available frameless
+ * @param dictionary the compression dictionary (binary) for zstd_dict, ignored by the other compressions
+ */
+inline CompressionStrategy* compression_strategy(const std::string& name = "", const bool frameless = false,
+                                                 const std::string& dictionary = {}) {
   // inline to avoid "multiple definition of" errors that come from defining
   // the function in a header file
   auto lower_name = name;
   // NOTE: this does not work for non-ASCII strings
   boost::algorithm::to_lower(lower_name);
   if (lower_name == "zip" || lower_name == "zlib" || lower_name == "z") {
+    if (frameless) {
+      return new ZlibDeflateCompressionStrategy();
+    }
     return new ZlibCompressionStrategy();  // compression level?
   } else if (lower_name == "snappy") {
     return new SnappyCompressionStrategy();
   } else if (lower_name == "zstd") {
+    if (frameless) {
+      return new ZstdMagiclessCompressionStrategy();
+    }
     return new ZstdCompressionStrategy();
   } else if (lower_name == "" || lower_name == "none" || lower_name == "raw") {
     return new RawCompressionStrategy();
+  } else if (frameless && lower_name == ZstdDictCompressionStrategy::NAME) {
+    if (dictionary.empty()) {
+      throw std::invalid_argument(std::string("compression ") + ZstdDictCompressionStrategy::NAME +
+                                  " requires the parameter compression_dictionary");
+    }
+    return new ZstdDictCompressionStrategy(dictionary);
   } else {
     throw std::invalid_argument(name + " is not a valid compression");
   }
@@ -95,6 +116,21 @@ inline decompress_func_t decompressor_by_code(const CompressionAlgorithm algorit
   }
 }
 
+/**
+ * Returns the bytes a compression leaves out at the start of every frame (CompressionStrategy::GetFramePrefix): the
+ * zstd1 magic number for zstd without magic number and zstd dictionary compression, empty for the others.
+ */
+inline std::string frame_prefix_by_code(const CompressionAlgorithm algorithm) {
+  switch (algorithm) {
+    case ZSTD_MAGICLESS:
+      return ZstdMagiclessCompressionStrategy::FramePrefix();
+    case ZSTD_DICT_COMPRESSION:
+      return ZstdDictCompressionStrategy::FramePrefix();
+    default:
+      return {};
+  }
+}
+
 /** Decompresses data that starts with the compression code, e.g. a value written by
  * CompressionStrategy::CompressWithCode(). */
 inline std::string decompress(const char* data, const size_t size) {
@@ -109,23 +145,22 @@ inline std::string decompress(const char* data, const size_t size) {
  * Returns the compression code for the canonical name of a compression strategy, the inverse of
  * CompressionStrategy::name().
  *
- * Meant for names written by keyvi itself, not for user input: the lookup is case-sensitive, does not accept
- * aliases and also covers internal formats. To select a compression by user input (the "compression" parameter),
- * use compression_strategy(name).
+ * Meant for names written by keyvi itself, not for user input: the lookup is case-sensitive and does not accept
+ * aliases. To select a compression by user input (the "compression" parameter), use compression_strategy(name).
+ *
+ * @param frameless for values stored without the framing of the compression format, e.g. when the compression is
+ * stored once for all values (JSON value store v2): zlib is raw deflate (ZLIB_DEFLATE), zstd is zstd without the
+ * magic number (ZSTD_MAGICLESS)
  */
-inline CompressionAlgorithm compression_algorithm_by_name(const std::string& name) {
+inline CompressionAlgorithm compression_algorithm_by_name(const std::string& name, const bool frameless = false) {
   if (name.empty() || name == "raw") {
     return NO_COMPRESSION;
   } else if (name == "zlib") {
-    return ZLIB_COMPRESSION;
-  } else if (name == "zlib_deflate") {
-    return ZLIB_DEFLATE;
+    return frameless ? ZLIB_DEFLATE : ZLIB_COMPRESSION;
   } else if (name == "snappy") {
     return SNAPPY_COMPRESSION;
   } else if (name == "zstd") {
-    return ZSTD_COMPRESSION;
-  } else if (name == "zstd_magicless") {
-    return ZSTD_MAGICLESS;
+    return frameless ? ZSTD_MAGICLESS : ZSTD_COMPRESSION;
   } else if (name == "zstd_dict") {
     return ZSTD_DICT_COMPRESSION;
   }
