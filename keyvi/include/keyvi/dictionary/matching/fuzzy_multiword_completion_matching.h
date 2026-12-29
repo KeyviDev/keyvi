@@ -269,7 +269,8 @@ class FuzzyMultiwordCompletionMatching final {
         continue;
       }
 
-      if (traverser_ptr_->IsFinalState()) {
+      // the intermediate score is only a lower bound, a key shorter than the query can exceed the max edit distance
+      if (traverser_ptr_->IsFinalState() && distance_metric_->GetScore() <= max_edit_distance_) {
         std::string match_str = multiword_boundary_ > 0
                                     ? distance_metric_->GetCandidate(prefix_length_ + multiword_boundary_)
                                     : distance_metric_->GetCandidate();

@@ -213,7 +213,7 @@ class NeedlemanWunsch final {
       distance_matrix_.Set(0, i, i * cost_function_.GetDeletionCost(0));
     }
 
-    latest_calculated_row_ = 1;
+    latest_calculated_row_ = 0;
 
     // initialize compare Sequence and immediateScore
     compare_sequence_.reserve(rows);

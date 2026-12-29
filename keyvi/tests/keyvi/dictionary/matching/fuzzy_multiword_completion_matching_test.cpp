@@ -131,6 +131,45 @@ BOOST_AUTO_TEST_CASE(exact_prefix_is_a_key) {
   CheckMatches(test_data, "abcdef", 1, 2, {"abcdef"});
 }
 
+BOOST_AUTO_TEST_CASE(key_shorter_than_query) {
+  // completion adds to the query, a shorter key must be within the edit distance
+  const test_data_t test_data = {{"80s", 10}, {"80s bbq", 20}};
+
+  for (const size_t minimum_exact_prefix : {0, 2}) {
+    CheckMatches(test_data, "80s", 0, minimum_exact_prefix, {"80s", "80s bbq"});
+    CheckMatches(test_data, "80s bb", 0, minimum_exact_prefix, {"80s bbq"});
+    CheckMatches(test_data, "80s bb", 2, minimum_exact_prefix, {"80s bbq"});
+    CheckMatches(test_data, "80s bb", 3, minimum_exact_prefix, {"80s", "80s bbq"});
+  }
+}
+
+BOOST_AUTO_TEST_CASE(key_shorter_than_query_multiword_separator) {
+  const test_data_t test_data = {{"a\x1b"
+                                  "a",
+                                  10},
+                                 {"action\x1b"
+                                  "action",
+                                  20}};
+
+  CheckMatches(test_data, "action", 2, 0, {"action"});
+}
+
+BOOST_AUTO_TEST_CASE(empty_query) {
+  test_data_t test_data = {{"a", 10}, {"action", 20}};
+  const testing::TempDictionary dictionary(&test_data);
+
+  for (const int32_t max_edit_distance : {0, 2}) {
+    auto matcher = matcher_t::FromSingleFsa(dictionary.GetFsa(), "", max_edit_distance);
+    for (const std::string expected : {"a", "action"}) {
+      const match_t m = matcher.NextMatch();
+      BOOST_REQUIRE(m);
+      BOOST_TEST(m->GetMatchedString() == expected);
+      BOOST_TEST(m->GetScore() == 0);
+    }
+    BOOST_TEST(!matcher.NextMatch());
+  }
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 
 }  // namespace keyvi::dictionary::matching

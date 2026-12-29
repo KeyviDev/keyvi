@@ -75,6 +75,18 @@ BOOST_AUTO_TEST_CASE(approximate) {
   TestDistance(&ls, comparison_string, scores, 4);
 }
 
+BOOST_AUTO_TEST_CASE(score_without_calculated_row) {
+  // nothing put yet: all of the input is missing
+  const Levenshtein ls({'t', 'e', 'x', 't'}, 20, 3);
+  BOOST_CHECK_EQUAL(4, ls.GetScore());
+
+  // completing an empty input is free
+  LevenshteinCompletion completion({}, 20, 2);
+  BOOST_CHECK_EQUAL(0, completion.GetScore());
+  BOOST_CHECK_EQUAL(0, completion.Put('a', 0));
+  BOOST_CHECK_EQUAL(0, completion.GetScore());
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 
 } /* namespace stringdistance */
