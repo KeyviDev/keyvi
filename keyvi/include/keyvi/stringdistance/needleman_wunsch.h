@@ -107,6 +107,8 @@ class NeedlemanWunsch final {
     if (left_cutoff >= columns) {
       intermediate_scores_[row] = intermediate_scores_[row - 1] + std::min(cost_function_.GetCompletionCost(),
                                                                            cost_function_.GetInsertionCost(codepoint));
+      distance_matrix_.Set(row, columns - 1, intermediate_scores_[row]);
+      latest_calculated_row_ = row;
       return intermediate_scores_[row];
     }
 
@@ -212,8 +214,6 @@ class NeedlemanWunsch final {
     for (size_t i = 0; i < distance_matrix_.Columns(); ++i) {
       distance_matrix_.Set(0, i, i * cost_function_.GetDeletionCost(0));
     }
-
-    latest_calculated_row_ = 1;
 
     // initialize compare Sequence and immediateScore
     compare_sequence_.reserve(rows);

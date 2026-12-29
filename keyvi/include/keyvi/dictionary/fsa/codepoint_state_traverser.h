@@ -44,6 +44,8 @@ class CodePointStateTraverser final {
  public:
   using label_t = int;
 
+  using inner_traverser_t = innerTraverserType;
+
   explicit CodePointStateTraverser(automata_t f) : wrapped_state_traverser_(f, f->GetStartState(), false) {
     this->operator++(0);
   }
