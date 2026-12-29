@@ -367,6 +367,26 @@ BOOST_AUTO_TEST_CASE(fuzzy_cjk) {
                       std::vector<std::string>{"あsだs", "あsだsっd", "あsだsっdさ", "あsだsdさ"});
 }
 
+BOOST_AUTO_TEST_CASE(empty_query) {
+  std::vector<std::pair<std::string, uint32_t>> test_data = {{"a", 10}, {"ab", 20}, {"abc", 30}};
+  const testing::TempDictionary dictionary(&test_data);
+
+  auto matcher = FuzzyMatching<>::FromSingleFsa<>(dictionary.GetFsa(), "", 2, 0);
+
+  // the distance to an empty query is the length of the key
+  match_t m = matcher.NextMatch();
+  BOOST_REQUIRE(m);
+  BOOST_CHECK_EQUAL("a", m->GetMatchedString());
+  BOOST_CHECK_EQUAL(1, m->GetScore());
+
+  m = matcher.NextMatch();
+  BOOST_REQUIRE(m);
+  BOOST_CHECK_EQUAL("ab", m->GetMatchedString());
+  BOOST_CHECK_EQUAL(2, m->GetScore());
+
+  BOOST_CHECK(!matcher.NextMatch());
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 
 } /* namespace matching */

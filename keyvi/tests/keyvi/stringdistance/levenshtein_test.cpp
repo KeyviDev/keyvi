@@ -80,11 +80,41 @@ BOOST_AUTO_TEST_CASE(score_without_calculated_row) {
   const Levenshtein ls({'t', 'e', 'x', 't'}, 20, 3);
   BOOST_CHECK_EQUAL(4, ls.GetScore());
 
-  // completing an empty input is free
+  const Levenshtein empty({}, 20, 3);
+  BOOST_CHECK_EQUAL(0, empty.GetScore());
+}
+
+BOOST_AUTO_TEST_CASE(empty_input) {
+  Levenshtein ls({}, 20, 2);
   LevenshteinCompletion completion({}, 20, 2);
-  BOOST_CHECK_EQUAL(0, completion.GetScore());
-  BOOST_CHECK_EQUAL(0, completion.Put('a', 0));
-  BOOST_CHECK_EQUAL(0, completion.GetScore());
+
+  // go beyond the max distance and the initial number of rows
+  for (int32_t i = 0; i < 30; ++i) {
+    // every character is an insertion
+    BOOST_CHECK_EQUAL(i + 1, ls.Put('a', i));
+    BOOST_CHECK_EQUAL(i + 1, ls.GetScore());
+
+    // completing an empty input is free
+    BOOST_CHECK_EQUAL(0, completion.Put('a', i));
+    BOOST_CHECK_EQUAL(0, completion.GetScore());
+  }
+
+  // go back to a shorter candidate
+  BOOST_CHECK_EQUAL(2, ls.Put('b', 1));
+  BOOST_CHECK_EQUAL(2, ls.GetScore());
+}
+
+BOOST_AUTO_TEST_CASE(candidate_longer_than_max_distance) {
+  Levenshtein ls({'a'}, 20, 1);
+  LevenshteinCompletion completion({'a'}, 20, 1);
+
+  for (int32_t i = 0; i < 5; ++i) {
+    ls.Put('a' + i, i);
+    BOOST_CHECK_EQUAL(i, ls.GetScore());
+
+    completion.Put('a' + i, i);
+    BOOST_CHECK_EQUAL(0, completion.GetScore());
+  }
 }
 
 BOOST_AUTO_TEST_SUITE_END()
