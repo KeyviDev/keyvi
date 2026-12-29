@@ -132,7 +132,7 @@ jobs:
         pipx run build --sdist
         python -m pip install dist/*.tar.gz -v && \
         python -m pip install pytest python-snappy zstd && \
-        KEYVI_SKIP_TEST_DEPRECATIONS=1 python -m pytest python/tests && \
+        KEYVI_SKIP_TEST_DEPRECATIONS=1 python -m pytest python-pybind/tests && \
         python -m pip uninstall -y keyvi
 
     - uses: actions/upload-artifact@v7

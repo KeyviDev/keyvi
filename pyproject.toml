@@ -7,7 +7,7 @@ name = "keyvi"
 # 0.9.12 corresponds to 0.7.12 (Cython), using 0.9.x for the pybind11 beta series
 version = "0.9.12b1"
 description = "Python package for keyvi"
-readme = "python/description.md"
+readme = "python-pybind/description.md"
 license = "Apache-2.0"
 authors = [
     { name = "Hendrik Muhs", email = "hendrik.muhs@gmail.com" },
@@ -83,12 +83,12 @@ filterwarnings = [
   # zstd C extension lacks Py_mod_gil declaration, triggers RuntimeWarning on Python 3.14t free-threaded builds
   "ignore:The global interpreter lock.*:RuntimeWarning",
 ]
-testpaths = ["python/tests"]
+testpaths = ["python-pybind/tests"]
 
 [tool.cibuildwheel]
 build-frontend = "default"
 test-groups = ["test"]
-test-command = "pytest {project}/python/tests"
+test-command = "pytest {project}/python-pybind/tests"
 manylinux-x86_64-image = "keyvidev/manylinux-builder-x86_64"
 musllinux-x86_64-image = "keyvidev/musllinux-builder-x86_64"
 manylinux-aarch64-image = "keyvidev/manylinux-builder-aarch64"
@@ -127,6 +127,6 @@ isort.required-imports = ["from __future__ import annotations"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["T20"]
-"python/examples/**" = ["T20", "PTH", "SIM115"]
-"python/tests/**" = ["T20", "PTH", "SIM115", "SIM117", "E402", "E711", "E712", "F841", "B007", "B905", "C401", "C416", "PT011", "PT013", "PLW2901"]  # deprecated, will be removed after switching to pybind
-"python/integration-tests/**" = ["T20", "PTH", "E402", "PLC0415", "RET504"]  # deprecated, will be removed after switching to pybind
+"python-pybind/examples/**" = ["T20", "PTH", "SIM115"]
+"python-pybind/tests/**" = ["T20", "PTH", "SIM115", "SIM117", "E402", "E711", "E712", "F841", "B007", "B905", "C401", "C416", "PT011", "PT013", "PLW2901"]
+"python-pybind/integration-tests/**" = ["T20", "PTH", "E402", "PLC0415", "RET504"]

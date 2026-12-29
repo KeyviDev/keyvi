@@ -13,5 +13,6 @@ def get_lookup_key(query):
 
 while query != "exit":
     query = input("Query:")
-    for m in d.get(get_lookup_key(query.strip())):
+    m = d.get(get_lookup_key(query.strip()))
+    if m:
         print(f"{m.matched_string} {m.value_as_string()}")

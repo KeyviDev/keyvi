@@ -104,7 +104,7 @@ jobs:
         working-directory: ${{ runner.temp }}
         env:
           KEYVI_SKIP_TEST_DEPRECATIONS: 1
-        run: python -m pytest -p no:cacheprovider ${{ github.workspace }}/python/tests
+        run: python -m pytest -p no:cacheprovider ${{ github.workspace }}/python-pybind/tests
 
       - name: python coverage tracefile
         run: gcovr $GCOVR_OPTS build-python --json coverage/python.json

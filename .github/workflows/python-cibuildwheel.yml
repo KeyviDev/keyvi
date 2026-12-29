@@ -115,8 +115,8 @@ jobs:
           # testing
           CIBW_TEST_REQUIRES: pytest python-snappy zstd
           CIBW_TEST_COMMAND: >
-            python -m pytest {package}/tests &&
-            python -m pytest {package}/integration-tests
+            python -m pytest {project}/python-pybind/tests &&
+            python -m pytest {project}/python-pybind/integration-tests
 
           # for debugging set this to 1,2 or 3
           # CIBW_BUILD_VERBOSITY: 2
@@ -152,7 +152,7 @@ jobs:
         python -m pip uninstall -y autowrap && \
         python -m pip install wheelhouse/*.tar.gz -v && \
         python -m pip install python-snappy zstd && \
-        python -m pytest tests && \
+        python -m pytest ../python-pybind/tests && \
         python -m pip uninstall -y keyvi
 
     - uses: actions/upload-artifact@v7
