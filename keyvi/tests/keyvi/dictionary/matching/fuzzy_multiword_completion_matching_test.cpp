@@ -30,9 +30,9 @@
 #include "keyvi/dictionary/fsa/zip_state_traverser.h"
 #include "keyvi/testing/temp_dictionary.h"
 
-namespace keyvi {
-namespace dictionary {
-namespace matching {
+namespace keyvi::dictionary::matching {
+
+namespace {
 
 using matcher_t = FuzzyMultiwordCompletionMatching<>;
 using multi_matcher_t =
@@ -54,7 +54,7 @@ std::vector<std::string> CollectMatches(MatcherT matcher) {
 void CheckMatches(test_data_t test_data, const std::string& query, const int32_t max_edit_distance,
                   const size_t minimum_exact_prefix, const std::vector<std::string>& expected) {
   BOOST_TEST_CONTEXT("query: [" << query << "] exact prefix: " << minimum_exact_prefix) {
-    testing::TempDictionary dictionary(&test_data);
+    const testing::TempDictionary dictionary(&test_data);
 
     const auto single =
         CollectMatches(matcher_t::FromSingleFsa(dictionary.GetFsa(), query, max_edit_distance, minimum_exact_prefix));
@@ -62,12 +62,14 @@ void CheckMatches(test_data_t test_data, const std::string& query, const int32_t
 
     // a 2nd dictionary without matches
     test_data_t other_data = {{"zzzzzzzzzzzz", 1}};
-    testing::TempDictionary other_dictionary(&other_data);
+    const testing::TempDictionary other_dictionary(&other_data);
     const auto multiple = CollectMatches(multi_matcher_t::FromMulipleFsas(
         {dictionary.GetFsa(), other_dictionary.GetFsa()}, query, max_edit_distance, minimum_exact_prefix));
     BOOST_TEST(multiple == expected, boost::test_tools::per_element());
   }
 }
+
+}  // namespace
 
 BOOST_AUTO_TEST_SUITE(FuzzyMultiwordCompletionMatchingTests)
 
@@ -131,6 +133,4 @@ BOOST_AUTO_TEST_CASE(exact_prefix_is_a_key) {
 
 BOOST_AUTO_TEST_SUITE_END()
 
-} /* namespace matching */
-} /* namespace dictionary */
-} /* namespace keyvi */
+}  // namespace keyvi::dictionary::matching

@@ -23,6 +23,7 @@
 #define KEYVI_DICTIONARY_MATCHING_FUZZY_MULTIWORD_COMPLETION_MATCHING_H_
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -125,7 +126,7 @@ class FuzzyMultiwordCompletionMatching final {
 
     // tokens completed by the exact prefix are not seen by the traverser
     const size_t prefix_token_boundaries =
-        std::count(codepoints.begin(), codepoints.begin() + minimum_exact_prefix, 0x20);
+        std::count(codepoints.begin(), codepoints.begin() + static_cast<std::ptrdiff_t>(minimum_exact_prefix), 0x20);
 
     match_t first_match;
     if (depth == utf8_query_length && fsa->IsFinalState(state)) {
@@ -200,7 +201,7 @@ class FuzzyMultiwordCompletionMatching final {
 
     // tokens completed by the exact prefix are not seen by the traverser
     const size_t prefix_token_boundaries =
-        std::count(codepoints.begin(), codepoints.begin() + minimum_exact_prefix, 0x20);
+        std::count(codepoints.begin(), codepoints.begin() + static_cast<std::ptrdiff_t>(minimum_exact_prefix), 0x20);
 
     match_t first_match;
     // check for a match given the exact prefix
